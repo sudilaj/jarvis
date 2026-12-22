@@ -4,6 +4,14 @@ A voice assistant for Windows that you talk to and that actually does things on 
 
 It is built to stay light: it runs at low priority, pauses the wake word during fullscreen games, and uses no GPU while you play.
 
+## Screenshots
+
+The screenshots use sample data, not real activity.
+
+![Dashboard overview](docs/dashboard.jpg)
+
+![Full-screen HUD](docs/hud.jpg)
+
 ## What it can do
 
 - **Voice control:** wake word, speech-to-text, a Gemini brain with NVIDIA, OpenRouter and local Ollama fallbacks, and speech through edge-tts.
