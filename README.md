@@ -43,6 +43,16 @@ Optional: the Dynamic Island status pill needs [Windhawk](https://windhawk.net) 
 
 `app.py` shows the dashboard in a window, `dashboard.py` supervises and restarts `jarvis.py` (the voice loop), and `brain.py` and `tools.py` decide and run the actions. The full breakdown, with every feature and the rules for editing it, is in [CLAUDE.md](CLAUDE.md). A generic blueprint for building your own assistant is in [for-friend/CLAUDE.md](for-friend/CLAUDE.md).
 
+## How it was built, and what it taught me
+
+This project was built by pair-programming with Claude Code: I set the goals, tested everything on a real PC and read the logs, and the AI wrote and edited the code with me. The parts I'm most interested in as an engineer:
+
+- **Reliability under failure:** every cloud service has a fallback (Gemini, then NVIDIA, then OpenRouter, then a local model), and a supervisor restarts the assistant and rolls back a bad change automatically.
+- **Safety by design:** risky actions ask for confirmation, secrets are stripped before text reaches a model, the self-review feature cannot approve its own changes, and file tools can only write in two folders.
+- **Testing without side effects:** a replay bench runs hundreds of past commands against the routing logic with no real actions, and the self-review module ships with 95 automated checks that run on temporary copies.
+- **Debugging from evidence:** most fixes in [CLAUDE.md](CLAUDE.md) started from a log line. Each one records the cause and what changed, for example a message reported as sent that never was, or a PIN typed into the wrong box.
+- **Resource limits:** it runs at low priority and stays off the GPU during games, which meant measuring CPU and GPU use instead of guessing.
+
 ## Privacy and safety
 
 Your memories, notes, voice samples, settings and logs stay on your PC and are not part of this repo. Secrets are redacted before text reaches an AI model. Messages you did not dictate are confirmed before they are sent. It automates your own apps and accounts on the PC it runs on, and nothing leaves that PC except the requests to the AI and chat services you set up.
