@@ -45,7 +45,7 @@ Optional: the Dynamic Island status pill needs [Windhawk](https://windhawk.net) 
 
 ## Privacy and safety
 
-Your memories, notes, voice samples, settings and logs stay on your PC and are not part of this repo. Secrets are redacted before text reaches an AI model. Messages you did not dictate are confirmed before they are sent. It can control your PC, so only run code you trust.
+Your memories, notes, voice samples, settings and logs stay on your PC and are not part of this repo. Secrets are redacted before text reaches an AI model. Messages you did not dictate are confirmed before they are sent. It automates your own apps and accounts on the PC it runs on, and nothing leaves that PC except the requests to the AI and chat services you set up.
 
 ## Credits
 
