@@ -1,0 +1,5 @@
+"""The agents' names, shared by the auditor and the report (the report must not load the auditor's AI code)."""
+PROMPT = "Prompt & Instruction Reviewer"
+LOG = "Log & Reliability Auditor"
+MODULE = "Module Improvement Agent"
+MONITOR = "Monitor Agent"

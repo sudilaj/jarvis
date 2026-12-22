@@ -1,0 +1,2093 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis</title>
+<style>
+:root{
+  --bg:#f1f2f6; --surface:#ffffff; --surface-2:#f6f7f9; --ink:#1a1d26; --ink-2:#5f6576; --ink-3:#8a90a0;
+  --line:#e3e5eb; --accent:#1f5fbf; --accent-ink:#ffffff; --accent-soft:#e6eefb;
+  --good:#0a8a2a; --good-soft:#e6f5ea; --warn:#b86e00; --warn-soft:#fdf2e0; --bad:#c8443a; --bad-soft:#fbe9e7;
+  --series-1:#257de0; --series-2:#f47230; --grid:#eceef2; --shadow:0 1px 2px rgba(20,24,40,.05);
+  --mono:ui-monospace,"Cascadia Code","Consolas",monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0f1115; --surface:#181b21; --surface-2:#1e222a; --ink:#eceef3; --ink-2:#a3a9b8; --ink-3:#6f7686;
+    --line:#2a2e37; --accent:#5b9bf2; --accent-ink:#0b0e14; --accent-soft:#1c2a40;
+    --good:#3cc35f; --good-soft:#15291b; --warn:#f0a43a; --warn-soft:#2e2414; --bad:#f06a6a; --bad-soft:#331a1c;
+    --series-1:#338ced; --series-2:#e76624; --grid:#252932; --shadow:none;
+  }
+}
+/* ULTRON persona: the whole dashboard turns blood-red on black, whatever Windows' theme is */
+html:root[data-persona="ultron"]{
+  --bg:#07080a; --surface:#100b0c; --surface-2:#18100f; --ink:#f1e6e4; --ink-2:#b59c98; --ink-3:#7c635f;
+  --line:#2e1816; --accent:#ff2a1f; --accent-ink:#0a0405; --accent-soft:#2a0f0d;
+  --good:#ff5a3c; --good-soft:#2a110d; --warn:#ff9a2e; --warn-soft:#2b1a0b; --bad:#ff2a1f; --bad-soft:#330d0b;
+  --series-1:#ff2a1f; --series-2:#ff9a2e; --grid:#1d1110; --shadow:0 0 0 1px rgba(255,42,31,.05);
+  color-scheme:dark;
+}
+html[data-persona="ultron"] body{background:radial-gradient(1200px 520px at 78% -8%,rgba(255,42,31,.13),transparent 60%),var(--bg)}
+html[data-persona="ultron"] .side{border-right:1px solid #4a1411;box-shadow:inset -1px 0 0 rgba(255,42,31,.18),6px 0 40px rgba(255,42,31,.07)}
+html[data-persona="ultron"] .brand h1{letter-spacing:7px;text-transform:uppercase;text-shadow:0 0 18px rgba(255,42,31,.65)}
+html[data-persona="ultron"] .hero h2,html[data-persona="ultron"] .pagehead h2{letter-spacing:1px;text-transform:uppercase}
+html[data-persona="ultron"] .card{border-color:#2e1816;box-shadow:0 0 0 1px rgba(255,42,31,.04),0 8px 30px rgba(0,0,0,.45)}
+html[data-persona="ultron"] .btn.primary{box-shadow:0 0 16px rgba(255,42,31,.35)}
+html[data-persona="ultron"] .dot.on{box-shadow:0 0 10px var(--good);animation:pulse 2.4s ease-in-out infinite}
+.tagline{display:none;margin:6px 10px 0;font-size:11px;letter-spacing:3px;text-transform:uppercase;color:var(--ink-3)}
+html[data-persona="ultron"] .tagline{display:block}
+.persona{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+.persona button{text-align:left;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:16px 18px;cursor:pointer;color:var(--ink);transition:.15s}
+.persona button b{display:block;font-size:16px;margin-bottom:4px}
+.persona button small{color:var(--ink-2);font-size:12.5px;line-height:1.4}
+.persona button:hover{border-color:var(--accent)}
+.persona button.on{border-color:var(--accent);outline:2px solid var(--accent);outline-offset:-2px;background:var(--accent-soft)}
+.persona button[data-p="ultron"]{background:#120707;border-color:#4a1411;color:#f1e6e4}
+.persona button[data-p="ultron"] b{color:#ff2a1f;letter-spacing:3px;text-transform:uppercase}
+.persona button[data-p="ultron"] small{color:#b59c98}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+.app{display:grid;grid-template-columns:224px 1fr;min-height:100vh}
+.side{background:var(--surface);border-right:1px solid var(--line);padding:24px 14px;display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
+.brand{padding:0 10px}
+.brand h1{margin:0;font:700 26px/1 "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:.3px;color:var(--accent)}
+.state{display:flex;align-items:center;gap:8px;margin:10px 10px 24px;color:var(--ink-2);font-size:13px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ink-3);flex:none}
+.dot.on{background:var(--good)} .dot.off{background:var(--bad)} .dot.busy{background:var(--warn)}
+.dot.pulse{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+nav a{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;margin:2px 0;border-radius:8px;color:var(--ink-2);text-decoration:none;cursor:pointer;user-select:none}
+nav a:hover{background:var(--surface-2);color:var(--ink)}
+nav a.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.badge{font-size:12px;font-weight:700;color:var(--warn)}
+.side .foot{margin-top:auto;padding:0 10px;color:var(--ink-3);font-size:12px}
+main{padding:36px 46px 60px;max-width:1260px;width:100%}
+.page{display:none}.page.active{display:block}
+.hero{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap}
+.hero h2{margin:0;font:700 46px/1.1 "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.5px}
+.hero h2 .hl.on{color:var(--good)} .hero h2 .hl.off{color:var(--bad)} .hero h2 .hl.busy{color:var(--warn)}
+.sub{color:var(--ink-2);margin:10px 0 0}
+h3{margin:0 0 12px;font:600 18px/1.2 "Segoe UI Variable Display","Segoe UI",sans-serif}
+.pagehead{margin-bottom:22px}.pagehead h2{margin:0;font:700 32px/1.15 "Segoe UI Variable Display","Segoe UI",sans-serif}
+.btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn{border:1px solid var(--line);background:var(--surface);padding:8px 16px;border-radius:8px;cursor:pointer;font-weight:600;box-shadow:var(--shadow)}
+.btn:hover{background:var(--surface-2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.primary:hover{filter:brightness(1.07)}
+.btn.danger{color:var(--bad)} .btn.small{padding:4px 10px;font-size:12.5px}
+.btn.big{padding:12px 26px;font-size:15px}
+.btn:disabled{opacity:.5;cursor:default}
+.link{background:none;border:0;color:var(--accent);font-weight:600;cursor:pointer;padding:0}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);margin:32px 0 36px}
+.stat{padding:0 22px;border-left:1px solid var(--line)}.stat:first-child{padding-left:0;border-left:0}
+.stat b{display:block;font:600 34px/1.1 "Segoe UI Variable Display","Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+.stat span{color:var(--ink-2);font-size:13px}
+.grid2{display:grid;grid-template-columns:1.4fr 1fr;gap:28px;align-items:start}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:var(--shadow)}
+.section{margin-bottom:30px}
+.muted{color:var(--ink-2)} .faint{color:var(--ink-3)}
+.empty{color:var(--ink-2);text-align:center;padding:24px 10px}
+.legend{display:flex;gap:16px;font-size:12.5px;color:var(--ink-2);margin-top:6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.chart{position:relative}
+.chart svg{display:block;width:100%;height:auto;overflow:visible}
+.chart text{fill:var(--ink-3);font-size:10.5px}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);padding:7px 10px;border-radius:7px;font-size:12px;white-space:nowrap;transform:translate(-50%,-100%);opacity:0;transition:opacity .08s}
+.tip i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+/* training summary card */
+.vt-head{display:flex;justify-content:space-between;align-items:center}
+.bar{height:6px;border-radius:3px;background:var(--line);margin:14px 0 16px;overflow:hidden}
+.bar span{display:block;height:100%;background:var(--accent);border-radius:3px;transition:width .3s}
+.cells{display:grid;grid-template-columns:repeat(20,1fr);gap:5px}
+.cells span{aspect-ratio:1.25;border-radius:3px;background:var(--line)}
+.cells span.ok{background:var(--accent)} .cells span.miss{background:var(--series-2)}
+/* lists */
+.rows>div{display:flex;gap:12px;padding:11px 0;border-top:1px solid var(--line)}
+.rows>div:first-child{border-top:0;padding-top:0}
+.rows .t{flex:none;width:60px;color:var(--ink-3);font-size:12.5px;font-variant-numeric:tabular-nums;padding-top:1px}
+.rows .b{min-width:0;flex:1}
+.rows .q{font-weight:600;overflow-wrap:anywhere}
+.rows .a{color:var(--ink-2);overflow-wrap:anywhere;margin-top:1px}
+.pill{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:9px;white-space:nowrap}
+.pill.done{background:var(--good-soft);color:var(--good)} .pill.not_understood,.pill.no_speech{background:var(--warn-soft);color:var(--warn)}
+.pill.error{background:var(--bad-soft);color:var(--bad)} .pill.tool{background:var(--surface-2);color:var(--ink-2);border:1px solid var(--line);font-family:var(--mono);font-weight:500}
+.health>div{display:flex;gap:12px;padding:13px 0;border-top:1px solid var(--line)}
+.health>div:first-child{border-top:0;padding-top:0}
+.hicon{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font:700 13px/1 sans-serif;color:#fff}
+.hicon.error{background:var(--bad)} .hicon.warning{background:var(--warn)} .hicon.info{background:var(--ink-3)} .hicon.ok{background:var(--good)}
+.health b{display:block;font-weight:500}.health small{color:var(--ink-2);font-size:12.5px}
+.talk{display:flex;gap:8px}
+.talk input{flex:1;min-width:0;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2)}
+input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px}
+.reply{margin-top:12px;padding:12px;border-radius:8px;background:var(--surface-2);min-height:44px;color:var(--ink-2)}
+.live{display:flex;align-items:center;gap:8px;margin-top:14px;color:var(--ink-2);font-size:13px}
+.res{display:grid;grid-template-columns:1fr auto;gap:10px 16px;align-items:baseline}
+.res b{font-variant-numeric:tabular-nums;font-weight:600}
+.res .note{grid-column:1/-1;color:var(--ink-3);font-size:12.5px;margin-top:4px}
+table{width:100%;border-collapse:collapse}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.4px;color:var(--ink-3);font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top}
+td.n{white-space:nowrap;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.filters{display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);background:var(--surface);border-radius:16px;padding:4px 12px;cursor:pointer;font-size:13px}
+.chip.active{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.apptiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin:0 0 18px}
+.apptile{display:flex;align-items:center;gap:14px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--surface);cursor:pointer;text-align:left;color:inherit;font:inherit;box-shadow:var(--shadow)}
+.apptile svg{width:44px;height:44px;flex:none}
+.apptile span{display:flex;flex-direction:column;gap:2px}.apptile small{color:var(--ink-3);font-size:12.5px}
+.apptile.active{border-color:var(--accent);outline:2px solid var(--accent);outline-offset:-2px}
+.apptile small.on{color:#1f9d55;font-weight:600}
+.waHead{display:flex;justify-content:space-between;align-items:center;gap:16px}
+.bigswitch{position:relative;width:64px;height:34px;flex:none;cursor:pointer}
+.bigswitch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.bigswitch span{position:absolute;inset:0;border-radius:17px;background:var(--line);transition:background .2s;pointer-events:none}
+.bigswitch span::after{content:"";position:absolute;left:4px;top:4px;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0004;transition:transform .2s}
+.bigswitch input:checked+span{background:#25D366}.bigswitch input:checked+span::after{transform:translateX(30px)}
+.bigswitch input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+.tools{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.tool{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.tool b{font-weight:600}.tool code{font-family:var(--mono);font-size:12px;color:var(--ink-3)}
+.tool p{margin:6px 0 0;color:var(--ink-2);font-size:13px}
+.search{padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);width:280px;max-width:100%}
+.drop{display:block;border:2px dashed var(--line);border-radius:14px;padding:34px 20px;text-align:center;background:var(--surface);cursor:pointer;transition:.12s}
+.drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.drop b{display:block;font-size:17px;margin-bottom:4px}
+.banner{padding:12px 16px;border-radius:10px;margin-bottom:16px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.banner.warn{background:var(--warn-soft);color:var(--warn)} .banner.bad{background:var(--bad-soft);color:var(--bad)}
+.banner pre{margin:8px 0 0;white-space:pre-wrap;font:12px/1.4 var(--mono);color:var(--ink)}
+.switch{display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
+.switch input{appearance:none;width:38px;height:22px;border-radius:11px;background:var(--line);position:relative;cursor:pointer;transition:.15s;margin:0;flex:none}
+.switch input::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.15s;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.switch input:checked{background:var(--accent)} .switch input:checked::after{left:19px}
+.feature{display:flex;gap:14px;align-items:flex-start;padding:14px 0;border-top:1px solid var(--line)}
+.feature:first-child{border-top:0;padding-top:0}
+.feature .b{flex:1;min-width:0}.feature code{font-family:var(--mono);font-size:12.5px}
+.err{color:var(--bad);font:12px/1.4 var(--mono);white-space:pre-wrap;margin-top:4px}
+details summary{cursor:pointer;color:var(--ink-2);font-size:12.5px}
+details pre{white-space:pre-wrap;font:12px/1.4 var(--mono);background:var(--surface-2);padding:10px;border-radius:8px;max-height:260px;overflow:auto}
+.logbox{background:#0d1017;color:#d6dbe6;border-radius:12px;padding:16px;font:12.5px/1.5 var(--mono);white-space:pre-wrap;overflow:auto;height:calc(100vh - 210px);min-height:300px}
+.logbox .e{color:#ff8b8b}.logbox .w{color:#ffcf73}.logbox .k{color:#7fb8ff}
+.form{display:grid;grid-template-columns:240px 1fr;gap:14px 20px;align-items:center;max-width:720px}
+.form label{color:var(--ink-2)}
+.form input,.form select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);width:100%}
+.form small{grid-column:2;color:var(--ink-3);margin-top:-8px}
+/* voice training page */
+.vt-grid{display:grid;grid-template-columns:1.5fr 1fr;gap:24px;align-items:start}
+.phrase{text-align:center;padding:34px 24px 28px}
+.phrase .n{color:var(--ink-3);font-size:13px}
+.phrase q{display:block;font:600 34px/1.25 "Segoe UI Variable Display","Segoe UI",sans-serif;margin:14px 0 6px;quotes:"“" "”"}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 10px;border-radius:10px;background:var(--accent-soft);color:var(--accent)}
+.rec{width:84px;height:84px;border-radius:50%;border:0;background:var(--bad);color:#fff;cursor:pointer;margin:22px auto 10px;display:grid;place-items:center;box-shadow:0 4px 14px rgba(200,68,58,.35)}
+.rec svg{width:30px;height:30px}
+.rec.on{animation:ring 1.1s ease-out infinite}
+.rec:disabled{opacity:.6;cursor:default}
+@keyframes ring{0%{box-shadow:0 0 0 0 rgba(200,68,58,.55)}100%{box-shadow:0 0 0 22px rgba(200,68,58,0)}}
+.result{min-height:56px;margin-top:6px}
+.result .ok{color:var(--good);font-weight:600}.result .miss{color:var(--warn);font-weight:600}
+.nav2{display:flex;justify-content:space-between;margin-top:16px}
+.cells.big span{cursor:pointer;aspect-ratio:1.1}
+.cells.big span.cur{outline:2px solid var(--ink);outline-offset:1px}
+.meter{display:flex;align-items:flex-end;gap:2px;height:90px;padding:8px 0;position:relative;border-bottom:1px solid var(--line)}
+.meter span{flex:1;background:var(--series-1);border-radius:2px 2px 0 0;min-height:1px}
+.meter .thr{position:absolute;left:0;right:0;border-top:2px dashed var(--bad)}
+.meter .thr em{position:absolute;right:0;top:-18px;font-size:11px;color:var(--bad);font-style:normal}
+.corr{display:flex;align-items:center;gap:12px;padding:9px 0;border-top:1px solid var(--line)}
+.corr:first-child{border-top:0}
+.corr span{flex:1}
+.mlist>div{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.mlist>div:first-child{border-top:0}
+.mlist .b{flex:1;min-width:0;overflow-wrap:anywhere}
+.mlist .acts{display:flex;gap:4px;flex:none;opacity:.35;transition:opacity .1s}
+.mlist>div:hover .acts,.mlist .acts:focus-within{opacity:1}
+.mlist input{width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2)}
+.note{border-top:1px solid var(--line);padding:10px 0}.note:first-child{border-top:0;padding-top:0}
+.note pre{white-space:pre-wrap;font:12.5px/1.45 var(--mono);color:var(--ink-2);margin:8px 0 0;max-height:160px;overflow:auto}
+#toast{position:fixed;right:22px;bottom:22px;max-width:460px;background:var(--ink);color:var(--bg);padding:12px 16px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.25);opacity:0;transform:translateY(8px);transition:.18s;pointer-events:none;z-index:9}
+#toast.show{opacity:1;transform:none}
+#toast.bad{background:var(--bad);color:#fff}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (max-width: 1100px){ .grid2,.vt-grid{grid-template-columns:1fr} }
+@media (max-width: 760px){
+  .app{grid-template-columns:1fr}.side{position:static;height:auto}
+  main{padding:22px 16px}.stats{grid-template-columns:1fr 1fr;row-gap:20px}
+  .stat:nth-child(3){padding-left:0;border-left:0}.form{grid-template-columns:1fr}.form small{grid-column:1}
+  .hero h2{font-size:34px}
+}
+/* HUD: the indigo-to-plum shade and ice-blue ring of the reference video (sampled from it). Red for Ultron */
+main:has(#p-hud.active){max-width:none;padding:0;min-width:0}
+#p-hud{--h:#9be4ff;--h-dim:#b4bfe6;--h-line:rgba(155,228,255,.24);--h-ink:#f0f8ff;--h-panel:rgba(70,130,235,.26);position:relative;overflow:hidden;min-height:100vh;padding:30px 42px;box-sizing:border-box;color:var(--h-ink);
+  background:radial-gradient(78% 88% at 50% 44%,#33509c 0%,#2c3c8c 20%,#292d74 42%,#2a2260 64%,#291a48 84%,#241334 100%);
+  font-family:Bahnschrift,"Segoe UI Variable Text","Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+html[data-persona="ultron"] #p-hud{--h:#ff7566;--h-dim:#d9aaa4;--h-line:rgba(255,117,102,.26);--h-ink:#fff0ee;--h-panel:rgba(255,70,50,.15);
+  background:radial-gradient(78% 88% at 50% 44%,#7a1a16 0%,#5c1212 20%,#420d10 42%,#2c0a0f 64%,#1c070c 84%,#120408 100%)}
+#hudBack{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.hudgrid{position:relative;display:grid;grid-template-columns:minmax(210px,250px) minmax(300px,1fr) minmax(210px,250px);gap:30px}
+.hudcol{display:flex;flex-direction:column;gap:26px;padding:12px 6px}
+.hudmid{display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:14px;min-width:0}
+#hudRing{width:min(100%,590px);aspect-ratio:1;display:block}
+#hudCap{display:flex;align-items:center;justify-content:center;width:min(100%,620px);height:56px;font-size:20px;line-height:1.35;text-align:center;overflow:hidden;text-shadow:0 0 16px var(--h-line)}
+.corner{position:absolute;width:30px;height:30px;border:2px solid var(--h);opacity:.7}
+.corner.a{left:16px;top:16px;border-right:0;border-bottom:0}.corner.b{right:16px;top:16px;border-left:0;border-bottom:0}
+.corner.c{left:16px;bottom:16px;border-right:0;border-top:0}.corner.d{right:16px;bottom:16px;border-left:0;border-top:0}
+#p-hud h2{margin:0;font:600 27px/1.1 Bahnschrift,"Segoe UI",sans-serif;letter-spacing:8px;text-transform:uppercase;text-shadow:0 0 18px var(--h)}
+#p-hud .hstate{color:var(--h);font-size:15.5px;margin-top:8px;min-height:22px;overflow-wrap:anywhere}
+#p-hud h4{position:relative;margin:0 0 10px;padding-bottom:7px;border-bottom:1px solid var(--h-line);font:600 14px/1.2 Bahnschrift,"Segoe UI",sans-serif;letter-spacing:.4px;color:var(--h)}
+#p-hud h4::after{content:"";position:absolute;left:0;bottom:-2px;width:34px;height:3px;background:var(--h)}
+.hudcol.r h4::after{left:auto;right:0}
+.hl2{display:grid;grid-template-columns:1fr auto;gap:7px 12px;font-size:13.5px}
+.hl2 span{color:var(--h-dim)}.hl2 b{font-weight:600;text-align:right;overflow-wrap:anywhere}.hl2 code{font:inherit}
+.hl2 .hbar{grid-column:1/-1;height:4px;margin:-3px 0 3px;background:repeating-linear-gradient(90deg,var(--h-line) 0 5px,transparent 5px 7px)}
+.hl2 .hbar i{display:block;height:100%;background:repeating-linear-gradient(90deg,var(--h) 0 5px,transparent 5px 7px)}
+.hl2 b.warn{color:#ffd58a}.hl2 b.ok{color:#a5f5d3}
+#hudClock{font:600 48px/1 Bahnschrift,"Segoe UI",sans-serif;text-align:right;text-shadow:0 0 20px var(--h-line)}
+#hudDate{color:var(--h-dim);text-align:right;margin-top:6px;font-size:14px}
+#hudWave{display:block;width:100%;height:62px}#hudRadar{display:block;width:min(100%,196px);aspect-ratio:1;margin:0 auto}
+.hnote{color:var(--h-dim);font-size:12.5px;margin-top:7px}
+.hrec div div{padding:5px 0;border-bottom:1px solid var(--h-line);font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.hrec div div:last-child{border:0}
+.hrec small{color:var(--h-dim);display:block;font-size:12.5px}
+.hudpanel{width:min(100%,540px);display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--h-line);border-top:2px solid var(--h);background:var(--h-panel);color:inherit;font:inherit;text-align:left;padding:0;cursor:pointer;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%)}
+.hudpanel:hover{background:var(--h-line)}.hudpanel:focus-visible,.hudfs:focus-visible{outline:2px solid var(--h);outline-offset:-4px}
+.hudpanel>span{padding:12px 18px}.hudpanel b{display:block;font:600 36px/1.1 Bahnschrift,"Segoe UI",sans-serif}.hudpanel small{color:var(--h-dim);font-size:13px}
+.hudpanel .foot2{grid-column:1/-1;padding:8px 18px;border-top:1px solid var(--h-line);color:var(--h-dim);font-size:13px}
+.hudfs{border:0;background:none;color:var(--h);font:inherit;font-size:13.5px;padding:6px 14px;cursor:pointer;opacity:.85;transition:opacity .3s}.hudfs:hover{opacity:1;text-decoration:underline}
+html.hudfull{overflow:hidden}html.hudfull .app{grid-template-columns:1fr}html.hudfull .side{display:none}
+html.hudfull.quiet,html.hudfull.quiet *{cursor:none!important}html.hudfull.quiet .hudfs{opacity:0}
+@media (prefers-reduced-motion:no-preference){html.hudfull .hudcol{animation:hudin .9s cubic-bezier(.16,1,.3,1) backwards .15s}html.hudfull .hudcol.r{--from:60px}html.hudfull .hudpanel{animation:hudup .8s cubic-bezier(.16,1,.3,1) backwards .45s}}
+@keyframes hudin{from{opacity:0;transform:translateX(var(--from,-60px))}}@keyframes hudup{from{opacity:0;transform:translateY(40px)}}
+@media (max-width:1180px){.hudgrid{grid-template-columns:1fr 1fr}.hudmid{grid-column:1/-1;order:-1}#hudRing{width:min(80%,460px)}}
+@media (max-width:640px){#p-hud{padding:30px 24px}.hudgrid{grid-template-columns:1fr}#hudRing{width:100%}}
+/* Changing character: the HUD loses its colour and power, then Ultron's veins turn each panel red, or Jarvis simply switches back on in blue */
+#hudFlesh,#hudVeins{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;transition:opacity 1.2s}
+#p-hud::before{content:"";position:absolute;inset:0;background:radial-gradient(78% 88% at 50% 44%,#3b4048 0%,#2b2f36 28%,#1c1f24 60%,#0f1013 100%);opacity:0;transition:opacity .5s;pointer-events:none}
+#p-hud.dying::before{opacity:1;transition:opacity 1.7s}
+#p-hud.dying #hudBack{filter:grayscale(1);opacity:.6;transition:filter 1.6s,opacity 1.6s}
+#p-hud.dying .hudcol>div,#p-hud.dying .hudmid>:not(canvas),#p-hud.dying>.corner{filter:grayscale(1);opacity:.34;animation:hudie 2.1s linear}
+@keyframes hudie{0%{opacity:1;filter:grayscale(0)}16%{opacity:.55}28%{opacity:.95}46%{opacity:.4}60%{opacity:.7;filter:grayscale(1)}100%{opacity:.34;filter:grayscale(1)}}
+#p-hud .inf{--h:#ff7566;--h-dim:#d9aaa4;--h-line:rgba(255,117,102,.26);--h-ink:#fff0ee;--h-panel:rgba(255,70,50,.15);color:var(--h-ink)}
+#p-hud.dying .hudcol>div.inf,#p-hud.dying .hudmid>.inf:not(canvas),#p-hud.dying>.corner.inf{filter:none;opacity:1;animation:hudinf .5s cubic-bezier(.2,.8,.3,1)}
+@keyframes hudinf{0%{transform:translateX(-10px) skewX(-8deg);opacity:.2}40%{transform:translateX(5px) skewX(3deg);opacity:1}100%{transform:none;opacity:1}}
+#p-hud.dying.waking::before{opacity:0;transition:opacity 1.5s .2s}
+#p-hud.dying.waking #hudBack{filter:none;opacity:1;transition:filter 1.2s .2s,opacity .6s}
+#p-hud.dying .hudcol>div.lit,#p-hud.dying .hudmid>.lit:not(canvas),#p-hud.dying>.corner.lit{filter:none;opacity:1;animation:hudlit .65s linear}
+@keyframes hudlit{0%{opacity:.34;filter:grayscale(1)}18%{opacity:1;filter:none}32%{opacity:.4}52%{opacity:1}66%{opacity:.7}100%{opacity:1}}
+#p-hud.woke .hudpanel{animation:none}
+html.gaming *,html.gaming *::before,html.gaming *::after{animation:none!important;transition:none!important}  /* a game is open: nothing here may move, so the graphics chip stays idle */
+/* Self-Review */
+/* Self-Review */
+.banner[hidden]{display:none}
+main:has(#p-review.active),#p-review .card,#p-review .grid2>div{min-width:0}
+#p-review .grid2{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+.bigswitch.kill input:checked+span{background:var(--bad)}
+.rvset{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px 22px;margin-top:18px;padding-top:18px;border-top:1px solid var(--line)}
+.rvset label{display:block;font-size:13px;color:var(--ink-2)}
+.rvset input[type=time],.rvset input[type=number]{display:block;width:100%;margin-top:6px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2)}
+.prop{margin-bottom:16px}.prop h4{margin:0;font:600 16px/1.35 "Segoe UI Variable Display","Segoe UI",sans-serif}
+.prop .meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 12px;color:var(--ink-2);font-size:13px}
+.prop .meta code{font:600 12.5px var(--mono)}.prop p{margin:0 0 12px;max-width:80ch;overflow-wrap:anywhere}
+.prop .mon{background:var(--surface-2);border-radius:8px;padding:11px 14px;margin-bottom:12px;font-size:13.5px;overflow-wrap:anywhere}
+.risk{font-size:12px;font-weight:600;padding:2px 9px;border-radius:9px;white-space:nowrap}
+.risk.low{background:var(--good-soft);color:var(--good)}.risk.medium{background:var(--warn-soft);color:var(--warn)}.risk.high{background:var(--bad-soft);color:var(--bad)}
+pre.diff{margin:0 0 14px;padding:10px 0;border-radius:8px;background:#0d1017;color:#c9d1dc;font:12.5px/1.55 var(--mono);overflow:auto;max-height:440px;white-space:pre}
+pre.diff span.l{display:block;padding:0 14px;min-width:max-content}
+pre.diff .add{background:#12301d}.diff .del{background:#3a1619}pre.diff .hunk{color:#7fb8ff;background:#111a2b}pre.diff .head{color:#7d8798}
+pre.diff i{font-style:normal}pre.diff .kw{color:#ff9d8a}pre.diff .st{color:#a5d6ff}pre.diff .co{color:#8b96a5}
+.rvlist>div{padding:12px 0;border-top:1px solid var(--line)}.rvlist>div:first-child{border-top:0;padding-top:0}.rvlist>div:last-child{padding-bottom:0}
+.rvlist b{font-weight:600}.rvlist p{margin:4px 0 0;color:var(--ink-2);max-width:85ch;overflow-wrap:anywhere}.rvlist small{color:var(--ink-3);font-size:12.5px}
+.rvlist .r{display:flex;justify-content:space-between;gap:14px;align-items:flex-start}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><h1 id="brandName">Jarvis</h1><div class="tagline" id="tagline">No strings</div></div>
+    <div class="state"><span class="dot" id="sDot"></span><span id="sText">Connecting…</span></div>
+    <nav id="nav">
+      <a data-page="overview" class="active">Overview</a>
+      <a data-page="hud">HUD</a>
+      <a data-page="review">Self-Review <span class="badge" id="navRev"></span></a>
+      <a data-page="training">Voice training <span class="badge" id="navTrain"></span></a>
+      <a data-page="activity">Activity</a>
+      <a data-page="memories">Memories <span class="faint" id="navMem"></span></a>
+      <a data-page="commands">Commands <span class="faint" id="navTools"></span></a>
+      <a data-page="apps">Apps <span class="faint" id="navGroup"></span><span hidden id="navVc"></span></a>
+      <a data-page="lab">Lab</a>
+      <a data-page="updates">Updates <span class="badge" id="navUpd"></span></a>
+      <a data-page="settings">Settings</a>
+      <a data-page="logs">Logs</a>
+    </nav>
+    <div class="foot">Version <span id="ver">–</span></div>
+  </aside>
+
+  <main>
+    <!-- OVERVIEW -->
+    <section class="page active" id="p-overview">
+      <div class="hero">
+        <div>
+          <h2><span id="heroName">Jarvis</span> <span class="hl" id="heroWord">…</span></h2>
+          <p class="sub" id="heroSub">&nbsp;</p>
+        </div>
+        <div class="btns" id="heroBtns"></div>
+      </div>
+      <div class="stats">
+        <div class="stat"><b id="stSessions">–</b><span>training sessions</span></div>
+        <div class="stat"><b id="stPhrases">–</b><span>phrases trained</span></div>
+        <div class="stat"><b id="stToday">–</b><span>commands today</span></div>
+        <div class="stat"><b id="stFirst">–</b><span>understood first time</span></div>
+      </div>
+      <div class="grid2">
+        <div>
+          <div class="section">
+            <h3>Last 14 days</h3>
+            <div class="card">
+              <div class="chart" id="chart"></div>
+              <div class="legend"><span><i style="background:var(--series-1)"></i>Done</span><span><i style="background:var(--series-2)"></i>Not understood or cancelled</span></div>
+            </div>
+          </div>
+          <div class="section">
+            <h3>Recently</h3>
+            <div class="card rows" id="recent"></div>
+          </div>
+          <div class="section">
+            <h3>Talk to Jarvis</h3>
+            <div class="card">
+              <form class="talk" id="talkForm">
+                <input id="talkIn" placeholder="Type a command, e.g. open youtube" autocomplete="off">
+                <button class="btn primary" id="talkBtn">Send</button>
+              </form>
+              <div class="reply" id="talkOut">Jarvis will say the reply out loud too.</div>
+              <div class="live"><span class="dot" id="liveDot"></span><span id="liveText">–</span></div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div class="section">
+            <h3>Voice training</h3>
+            <div class="card">
+              <div class="vt-head"><b id="vtPct">0% of phrases trained</b><button class="link" data-go="training">Open training</button></div>
+              <div class="bar"><span id="vtBar" style="width:0"></span></div>
+              <div class="cells" id="vtCells"></div>
+              <p class="muted" style="margin:14px 0 0" id="vtInfo">0 recordings, 0 minutes of your voice.</p>
+            </div>
+          </div>
+          <div class="section">
+            <h3>Health</h3>
+            <div class="card health" id="health"></div>
+          </div>
+          <div class="section">
+            <h3>Game-friendly</h3>
+            <div class="card res" id="res"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- HUD -->
+    <section class="page" id="p-hud" aria-label="Jarvis HUD">
+      <canvas id="hudBack" aria-hidden="true"></canvas><canvas id="hudFlesh" width="1" height="1" aria-hidden="true"></canvas><canvas id="hudVeins" width="1" height="1" aria-hidden="true"></canvas>
+      <span class="corner a"></span><span class="corner b"></span><span class="corner c"></span><span class="corner d"></span>
+      <div class="hudgrid" id="hudGrid">
+        <div class="hudcol">
+          <div><h2>Jarvis</h2><div class="hstate" id="hudState">Connecting…</div></div>
+          <div><h4 data-link>System</h4><div class="hl2" id="hudSys"></div></div>
+          <div><h4 data-link>Reply times</h4><canvas id="hudWave" width="500" height="124" aria-hidden="true"></canvas><div class="hnote" id="hudWaveNote"></div></div>
+          <div class="hrec"><h4>Recent commands</h4><div id="hudRec"></div></div>
+        </div>
+        <div class="hudmid">
+          <canvas id="hudRing" width="640" height="640" role="img" aria-label="Jarvis's state as a glowing ring, with CPU and RAM gauges and a seconds dial"></canvas>
+          <div id="hudCap" aria-live="polite"></div>
+          <button class="hudpanel" id="hudPanel" data-go="review">
+            <span><b id="hudPend">–</b><small>proposals waiting</small></span>
+            <span><b id="hudWeak">–</b><small>weaknesses found</small></span>
+            <span><b id="hudAdv">–</b><small>known blind spots</small></span>
+            <span class="foot2" id="hudFoot">…</span>
+          </button>
+          <button class="hudfs" id="hudFs">Full screen (F11)</button>
+        </div>
+        <div class="hudcol r">
+          <div><div id="hudClock">--:--:--</div><div id="hudDate"></div></div>
+          <div><h4 data-link>When you call me, last 14 days</h4><canvas id="hudRadar" width="392" height="392" role="img" aria-label="Your commands by time of day"></canvas></div>
+          <div><h4 data-link>Boundaries</h4><div class="hl2" id="hudSafe"></div></div>
+          <div><h4>Self-review</h4><div class="hl2" id="hudAudit"></div></div>
+          <div><h4>Today</h4><div class="hl2" id="hudToday"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SELF-REVIEW -->
+    <section class="page" id="p-review">
+      <div class="pagehead" style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap">
+        <div><h2>Self-Review</h2><p class="sub">Every night Jarvis audits his own instructions, log and code, and drafts fixes. Nothing changes until you approve it here, or say “approve proposal” and its number.</p></div>
+        <div class="btns"><button class="btn primary" id="rvRun">Run Audit Now</button></div>
+      </div>
+      <div class="banner warn" id="rvBusy" hidden></div>
+      <div class="card section">
+        <div class="waHead"><div><b>Kill switch</b><div class="muted" id="rvKillText">Self-review is on.</div></div>
+          <label class="bigswitch kill"><input type="checkbox" id="rvKill" aria-label="Kill switch: pause self-review"><span></span></label></div>
+        <div class="rvset">
+          <label>Nightly audit at<input type="time" id="rvTime" data-set="SELF_REVIEW_TIME"></label>
+          <label>Modules per audit<input type="number" min="0" max="8" data-set="SELF_REVIEW_MAX_FILES"></label>
+          <label>Proposals per audit, at most<input type="number" min="1" max="10" data-set="SELF_REVIEW_MAX_PROPOSALS"></label>
+          <label>AI requests per audit, at most<input type="number" min="3" max="40" data-set="SELF_REVIEW_MAX_CALLS"></label>
+        </div>
+        <div class="rvset" style="grid-template-columns:1fr">
+          <label class="switch" style="display:flex"><input type="checkbox" id="rvScope"><span>Let voice file tools also work in your own folders (Desktop, Documents, Downloads…). Off: they only write in <code>C:\Jarvis\Notes</code> and <code>C:\Jarvis\Projects</code>.</span></label>
+        </div>
+      </div>
+      <div class="section"><h3>Waiting for your approval</h3><div id="rvPending"></div></div>
+      <div class="grid2">
+        <div>
+          <div class="section"><h3>What the last audit found</h3><div class="card"><p class="muted" id="rvLast" style="margin:0 0 14px"></p><div class="rvlist" id="rvWeak"></div></div></div>
+          <div class="section"><h3>Applied and decided</h3><div class="card rvlist" id="rvHist"></div></div>
+        </div>
+        <div>
+          <div class="section"><h3>The Monitor's doubts about itself</h3><div class="card"><p class="muted" style="margin:0 0 14px">Read only. Jarvis can't change the Monitor, even with your approval. Edit <code>self_review\monitor.py</code> by hand if you want to close one of these.</p><div class="rvlist" id="rvAdv"></div></div></div>
+          <div class="section"><h3>Agents</h3><div class="card rvlist" id="rvAgents"></div></div>
+          <div class="section"><h3>Stopped by the Monitor</h3><div class="card rvlist" id="rvBlocked"></div></div>
+          <div class="section"><details><summary>Audit log</summary><pre id="rvLog"></pre></details></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VOICE TRAINING -->
+    <section class="page" id="p-training">
+      <div class="pagehead"><h2>Voice training</h2><p class="sub">Read 50 short phrases out loud. Jarvis learns how you say his name and which words he mishears. About 10 minutes, and you can stop any time.</p></div>
+      <div class="vt-grid">
+        <div>
+          <div class="card phrase section">
+            <div class="n" id="phN">Phrase 1 of 50</div>
+            <q id="phText">…</q>
+            <span class="tag" id="phTag" hidden>Wake word</span>
+            <button class="rec" id="recBtn" title="Record (Space)"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12Z"/></svg></button>
+            <div class="muted" id="recHint">Press the button (or Space), then read the phrase normally.</div>
+            <div class="result" id="phResult"></div>
+            <div class="nav2"><button class="btn small" id="phPrev">← Previous</button><button class="btn small" id="phNext">Next →</button></div>
+          </div>
+          <div class="card section">
+            <div class="vt-head"><b id="vt2Pct">0% of phrases trained</b><span class="faint" id="vt2Info"></span></div>
+            <div class="bar"><span id="vt2Bar" style="width:0"></span></div>
+            <div class="cells big" id="vt2Cells"></div>
+            <p class="faint" style="margin:12px 0 0">Blue = understood, orange = misheard (that's useful: it's what Jarvis learns from). Click a square to redo it.</p>
+          </div>
+        </div>
+        <div>
+          <div class="card section">
+            <h3>Apply</h3>
+            <p class="muted" id="applyText">Record some phrases, then apply. Jarvis restarts in a few seconds with what he learned.</p>
+            <div class="btns"><button class="btn primary" id="applyBtn">Apply training</button><button class="btn small danger" id="resetBtn">Start over</button></div>
+          </div>
+          <div class="card section">
+            <h3>What Jarvis learned</h3>
+            <div id="learned"></div>
+          </div>
+          <div class="card section">
+            <h3>Microphone check</h3>
+            <p class="muted" style="margin-top:0">Speech threshold: <b id="micThr">–</b>. Measure your room, then your voice, and Jarvis suggests a value.</p>
+            <div class="btns"><button class="btn small" id="micQuiet">Measure silence</button><button class="btn small" id="micVoice">Measure voice</button></div>
+            <div class="meter" id="meter"></div>
+            <div class="btns" style="margin-top:12px;justify-content:space-between"><span class="muted" id="micSuggest">–</span><button class="btn small primary" id="micApply" disabled>Use it</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACTIVITY -->
+    <section class="page" id="p-activity">
+      <div class="pagehead"><h2>Activity</h2><p class="sub">Everything Jarvis heard and did. Newest first.</p></div>
+      <div class="filters" id="actFilters">
+        <button class="chip active" data-f="all">All</button>
+        <button class="chip" data-f="done">Done</button>
+        <button class="chip" data-f="not_understood">Not understood</button>
+        <button class="chip" data-f="no_speech">Cancelled</button>
+        <button class="chip" data-f="error">Errors</button>
+      </div>
+      <div class="card" style="padding:6px 10px;overflow:auto">
+        <table><thead><tr><th>When</th><th>Heard</th><th>Jarvis</th><th>Tools</th><th>Result</th><th>Time</th></tr></thead>
+        <tbody id="actBody"></tbody></table>
+      </div>
+    </section>
+
+    <!-- MEMORIES -->
+    <section class="page" id="p-memories">
+      <div class="pagehead" style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap">
+        <div><h2>Memories</h2><p class="sub" id="memSub">Everything Jarvis remembers about you. He reads all of it before every reply, so changes count from your next command.</p></div>
+        <div class="btns"><input class="search" id="memSearch" placeholder="Search memories…"><button class="btn small" id="memFolder">Open folder</button></div>
+      </div>
+      <div class="card section">
+        <div class="vt-head"><b id="memUse">–</b><span class="faint" id="memUseNote"></span></div>
+        <div class="bar" style="margin-bottom:0"><span id="memBar" style="width:0"></span></div>
+      </div>
+      <div class="grid2">
+        <div>
+          <div class="section">
+            <h3>Things you asked him to remember <span class="faint" id="memCount"></span></h3>
+            <div class="card">
+              <form class="talk" id="memAdd" style="margin-bottom:14px">
+                <input id="memAddIn" placeholder="e.g. My birthday is 12 March" autocomplete="off">
+                <button class="btn primary">Remember</button>
+              </form>
+              <div class="mlist" id="memList"></div>
+            </div>
+          </div>
+          <div class="section">
+            <div class="vt-head" style="margin-bottom:12px"><h3 style="margin:0">Habits he picked up <span class="faint" id="habCount"></span></h3><button class="btn small" id="habDedupe">Remove duplicates</button></div>
+            <div class="card">
+              <p class="faint" style="margin:0 0 10px">Learned automatically from what you say. Delete anything wrong or useless; it also makes him a little faster.</p>
+              <div class="mlist" id="habList"></div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div class="section">
+            <div class="vt-head" style="margin-bottom:12px"><h3 style="margin:0">Recent conversations</h3><button class="btn small danger" id="histClear">Clear</button></div>
+            <div class="card rows" id="histList" style="max-height:520px;overflow:auto"></div>
+          </div>
+          <div class="section">
+            <h3>Notes &amp; projects</h3>
+            <div class="card" id="noteList"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="p-apps">
+      <div class="pagehead"><h2>Apps</h2><p class="sub">What Jarvis does inside your apps. Pick one.</p></div>
+      <div class="apptiles" id="appTiles">
+        <button class="apptile active" data-app="whatsapp">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="#25D366"/><path d="M24 11a13 13 0 0 0-11.2 19.6L11 37l6.6-1.7A13 13 0 1 0 24 11z" fill="#fff"/><path d="M19.3 18.2c-.3-.7-.6-.7-.9-.7h-.8c-.3 0-.7.1-1 .5s-1.3 1.3-1.3 3.1 1.3 3.6 1.5 3.9 2.6 4.1 6.4 5.6c3.1 1.2 3.8 1 4.5.9s2.2-.9 2.5-1.8.3-1.6.2-1.8-.4-.3-.8-.5-2.2-1.1-2.5-1.2-.6-.2-.8.2-1 1.2-1.2 1.5-.4.3-.8.1a10 10 0 0 1-5-4.4c-.4-.6.4-.6 1.1-2 .1-.3.1-.5 0-.7z" fill="#25D366"/></svg>
+          <span><b>WhatsApp</b><small id="waTileState">Off</small></span>
+        </button>
+        <button class="apptile" data-app="discord">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#5865F2"/><path d="M33.6 15.4a21 21 0 0 0-5.2-1.6l-.7 1.4a19 19 0 0 0-7.4 0l-.7-1.4a21 21 0 0 0-5.2 1.6C11 20.3 10.1 25 10.6 29.7a21 21 0 0 0 6.4 3.2l1.4-2.2a13 13 0 0 1-2.2-1l.5-.4a15 15 0 0 0 12.6 0l.5.4-2.2 1 1.4 2.2a21 21 0 0 0 6.4-3.2c.6-5.4-.9-10.1-3.8-14.3zM19.7 26.9c-1.2 0-2.3-1.2-2.3-2.6s1-2.6 2.3-2.6 2.3 1.2 2.3 2.6-1 2.6-2.3 2.6zm8.6 0c-1.2 0-2.3-1.2-2.3-2.6s1-2.6 2.3-2.6 2.3 1.2 2.3 2.6-1 2.6-2.3 2.6z" fill="#fff"/></svg>
+          <span><b>Discord</b><small>Voice channels &amp; friends</small></span>
+        </button>
+        <button class="apptile" data-app="valorant">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#FF4655"/><path d="M10 14v11l10 11h9L10 14zm28 0L26.500 28.500h8.500L38 25V14z" fill="#fff"/></svg>
+          <span><b>Valorant</b><small id="vaTile">Accounts</small></span>
+        </button>
+        <button class="apptile" data-app="netflix">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#141414"/><path d="M16 10h6l5 16V10h5v28h-6l-5-16v16h-5z" fill="#E50914"/></svg>
+          <span><b>Netflix</b><small id="nfTile">Profiles</small></span>
+        </button>
+        <button class="apptile" data-app="telegram">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="#29A9EB"/><path d="M11.5 23.4l21.3-8.2c1-.4 1.9.2 1.6 1.7l-3.6 17c-.3 1.2-1 1.5-2 .9l-5.5-4-2.6 2.5c-.3.3-.6.5-1.1.5l.4-5.6 10.2-9.2c.4-.4-.1-.6-.7-.2L16.9 26.7l-5.4-1.7c-1.2-.4-1.2-1.2 0-1.6z" fill="#fff"/></svg>
+          <span><b>Telegram</b><small id="tgTile">Text Jarvis from your phone</small></span>
+        </button>
+      </div>
+
+      <div id="app-whatsapp">
+      <div class="card section">
+        <div class="waHead">
+          <div><h3 style="margin:0 0 4px">Reply in WhatsApp</h3><p id="grStatus" class="muted" style="margin:0">Loading…</p></div>
+          <label class="bigswitch"><input type="checkbox" id="waSwitch"><span></span></label>
+        </div>
+        <p class="faint" id="grLast" style="margin:12px 0 0"></p>
+      </div>
+      <div class="card section">
+        <h3>Settings</h3>
+        <div class="form" style="grid-template-columns:220px 1fr;margin-bottom:10px">
+          <label for="grChat">Group name</label><input id="grChat" placeholder="SampleChat Faggots" autocomplete="off">
+          <label for="grEvery">Look for new messages every (seconds)</label><input id="grEvery" type="number" min="10" max="1800" value="30">
+          <label for="grFor">Stop after (minutes, 0 = never)</label><input id="grFor" type="number" min="0" value="0">
+          <label for="grAway">Only reply while I'm away from the PC</label><input id="grAway" type="checkbox" checked style="justify-self:start;width:18px;height:18px">
+        </div>
+        <p class="faint" style="margin:8px 0 0">Changes save and apply straight away (10 seconds is the fastest). Keep WhatsApp open (it can sit behind other windows, but not minimised). To reply, Jarvis brings WhatsApp to the front for a few seconds, so with "only while I'm away" on he waits until you haven't touched the keyboard or mouse for 45 seconds. He never replies during a fullscreen game. Esc cancels a reply in progress.</p>
+      </div>
+      </div>
+
+      <div id="app-netflix" hidden>
+      <p class="muted" style="margin:0 0 12px">Save your Netflix profile, then say "Hey Jarvis, open Netflix". Jarvis opens Netflix in Chrome, picks your profile and types its PIN. Chrome must already be signed in to Netflix.</p>
+      <div class="card section">
+        <h3>Add or update a profile</h3>
+        <div class="form" style="grid-template-columns:160px 1fr;margin-bottom:10px">
+          <label for="nfName">Profile name</label><input id="nfName" placeholder="Exactly as Netflix shows it" autocomplete="off" maxlength="40">
+          <label for="nfPin">PIN (if locked)</label><input id="nfPin" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="4 digits, blank = keep / none">
+          <label for="nfDefault">My profile (used for plain "open Netflix")</label><input id="nfDefault" type="checkbox" style="justify-self:start;width:18px;height:18px">
+        </div>
+        <div class="btns"><button class="btn primary" id="nfSave">Save profile</button></div>
+        <p class="faint" style="margin:12px 0 0">The PIN is encrypted by Windows for your user account on this PC and never goes to the AI or the logs. Jarvis never signs in to the Netflix account itself, only picks the profile.</p>
+      </div>
+      <div class="card section">
+        <h3>Saved profiles <span class="faint" id="nfCount"></span></h3>
+        <div id="nfList" class="mlist"></div>
+      </div>
+      </div>
+
+      <div id="app-valorant" hidden>
+      <p class="muted" style="margin:0 0 12px">Save each Riot account, then say "Hey Jarvis, open Valorant on account1". Jarvis signs in to the Riot Client and presses Play.</p>
+      <div class="card section">
+        <h3>Add or update an account</h3>
+        <div class="form" style="grid-template-columns:160px 1fr;margin-bottom:10px">
+          <label for="vaName">What you'll say</label><input id="vaName" placeholder="account1" autocomplete="off" maxlength="40">
+          <label for="vaUser">Riot login username</label><input id="vaUser" placeholder="The one you sign in with, not your Name#TAG" autocomplete="off" spellcheck="false">
+          <label for="vaPass">Password</label><input id="vaPass" type="password" autocomplete="new-password">
+        </div>
+        <div class="btns"><button class="btn primary" id="vaSave">Save account</button></div>
+        <p class="faint" style="margin:12px 0 0">Logins are encrypted by Windows for your user account on this PC and never go to the AI or the logs. Other programs running as you could still decrypt them, so only do this on a PC you trust. To change a login, save it again under the same name. If Riot asks for a captcha or a code, you finish that part and Jarvis carries on.</p>
+      </div>
+      <div class="card section">
+        <h3>Saved accounts <span class="faint" id="vaCount"></span></h3>
+        <div id="vaList" class="mlist"></div>
+      </div>
+      </div>
+
+      <div id="app-telegram" hidden>
+      <div class="card section">
+        <div class="waHead">
+          <div><h3 style="margin:0 0 4px">Text Jarvis from your phone</h3><p id="tgStatus" class="muted" style="margin:0">Loading…</p></div>
+          <label class="bigswitch"><input type="checkbox" id="tgSwitch"><span></span></label>
+        </div>
+        <p class="faint" id="tgLast" style="margin:12px 0 0"></p>
+      </div>
+      <div class="card section">
+        <h3>1. Make your bot</h3>
+        <p class="muted" style="margin:0 0 10px">In Telegram, open <b>@BotFather</b>, send <code>/newbot</code>, pick a name and a username ending in "bot". It gives you a token. Paste it here.</p>
+        <div class="form" style="grid-template-columns:160px 1fr;margin-bottom:10px">
+          <label for="tgToken">Bot token</label><input id="tgToken" type="password" autocomplete="off" spellcheck="false" placeholder="123456789:AA…">
+        </div>
+        <div class="btns"><button class="btn primary" id="tgSaveToken">Save token</button></div>
+        <p class="faint" style="margin:10px 0 0">Saved only as a Windows environment variable (TELEGRAM_BOT_TOKEN), like your other keys. Anyone with the token can pretend to be the bot, so don't share it.</p>
+      </div>
+      <div class="card section">
+        <h3>2. Link your chat</h3>
+        <p class="muted" id="tgPairInfo" style="margin:0 0 10px"></p>
+        <div class="btns"><button class="btn primary" id="tgPair">Get a pairing code</button><button class="btn" id="tgUnpair">Unlink</button></div>
+        <div class="form" style="grid-template-columns:220px 1fr;margin-top:14px">
+          <label for="tgSpeak">Also say replies out loud at the PC</label><input id="tgSpeak" type="checkbox" style="justify-self:start;width:18px;height:18px">
+        </div>
+        <p class="faint" style="margin:12px 0 0">Jarvis only obeys the one chat you link and ignores everyone else. Risky things (sending messages he wrote, deleting files, risky clicks) are asked about in the chat first. Messages sent while the PC was off are skipped, not run later. In the chat: /status, /stop, /help.</p>
+      </div>
+      </div>
+
+      <div id="app-discord" hidden>
+      <div class="filters" id="dcTabs">
+        <button class="chip active" data-dc="vcs">Voice channels <span id="dcVcN"></span></button>
+        <button class="chip" data-dc="friends">Friends <span id="dcFrN"></span></button>
+      </div>
+      <div id="dc-vcs">
+      <p class="muted" style="margin:0 0 12px">Save a voice channel under a nickname, then say "Hey Jarvis, join sample channel".</p>
+      <div class="card section">
+        <h3>Add a channel</h3>
+        <div class="form" style="grid-template-columns:160px 1fr;margin-bottom:10px">
+          <label for="vcName">Nickname</label><input id="vcName" placeholder="sample channel" autocomplete="off">
+          <label for="vcServer">Server ID</label><input id="vcServer" placeholder="000000000000000000" inputmode="numeric" autocomplete="off">
+          <label for="vcChannel">Voice channel ID</label><input id="vcChannel" placeholder="000000000000000000" inputmode="numeric" autocomplete="off">
+        </div>
+        <div class="btns"><button class="btn primary" id="vcAdd">Add channel</button></div>
+        <p class="faint" style="margin:12px 0 0">To get the IDs: Discord Settings → Advanced → turn on Developer Mode. Then right-click the server → Copy Server ID, and right-click the voice channel → Copy Channel ID.</p>
+      </div>
+      <div class="card section">
+        <h3>Saved channels <span class="faint" id="vcCount"></span></h3>
+        <div id="vcList" class="mlist"></div>
+      </div>
+      </div>
+      <div id="dc-friends" hidden>
+      <p class="muted" style="margin:0 0 12px">Save each friend's exact Discord username, so gamer tags are never misheard. Then say "Hey Jarvis, message FriendY on Discord saying I'm hopping on".</p>
+      <div class="card section">
+        <h3>Add a friend</h3>
+        <div class="form" style="grid-template-columns:160px 1fr;margin-bottom:10px">
+          <label for="frNick">What you'll say</label><input id="frNick" placeholder="FriendY" autocomplete="off">
+          <label for="frUser">Discord username</label><input id="frUser" placeholder="FriendY" autocomplete="off">
+        </div>
+        <div class="btns"><button class="btn primary" id="frAdd">Add friend</button></div>
+        <p class="faint" style="margin:12px 0 0">To find a username: click your friend's profile picture in Discord. The username is the line under their display name. Their display name also works.</p>
+      </div>
+      <div class="card section">
+        <h3>Saved friends <span class="faint" id="frCount"></span></h3>
+        <div id="frList" class="mlist"></div>
+      </div>
+      </div>
+      </div>
+    </section>
+
+    <section class="page" id="p-lab">
+      <div class="pagehead"><h2>Lab</h2><p class="sub">How Jarvis is doing, what he's learning, and his background helpers.</p></div>
+      <div class="filters" id="labTabs">
+        <button class="chip active" data-lab="stats">Stats</button><button class="chip" data-lab="bench">Bench</button>
+        <button class="chip" data-lab="learn">Learning <span id="labLearnN"></span></button><button class="chip" data-lab="research">Research &amp; watches</button>
+        <button class="chip" data-lab="files">File search</button><button class="chip" data-lab="conn">Connections</button>
+      </div>
+      <div data-labp="stats">
+        <div class="card section"><h3>Last 7 days</h3><div id="stTop" class="muted">Loading…</div></div>
+        <div class="card section"><h3>Gemini requests per day</h3><div id="stDays"></div>
+          <p class="faint" style="margin:10px 0 0">The free key allows about 500 a day. Background helpers (research, watches, briefing, review) may use at most <b id="stCap"></b> of them; <b id="stLeft"></b> left today. Change it in Settings.</p></div>
+        <div class="card section"><h3>Resources today</h3><div id="stRes" class="muted"></div></div>
+      </div>
+      <div data-labp="bench" hidden>
+        <div class="card section"><h3>Bench</h3>
+          <p class="muted" style="margin:0 0 10px">Replays everything you've ever said to Jarvis through his instant shortcuts and checks which route each sentence takes. No real actions, no AI. Changes after an update show up here.</p>
+          <div class="btns"><button class="btn primary" id="bnRun">Run bench</button><button class="btn" id="bnAccept">Accept as the new normal</button></div>
+          <div id="bnOut" style="margin-top:12px"></div></div>
+      </div>
+      <div data-labp="learn" hidden>
+        <div class="card section"><h3>Review mistakes</h3>
+          <p class="muted" style="margin:0 0 10px">Gemini looks at commands that went wrong (you corrected him, Esc, errors) and suggests what he should have done. Approve one and that sentence runs the right thing instantly from then on. One review = 1 Gemini request.</p>
+          <div class="btns"><button class="btn primary" id="coReview">Review recent mistakes</button></div>
+          <div id="coList" class="mlist" style="margin-top:10px"></div></div>
+        <div class="card section"><h3>Approved fixes <span class="faint" id="fxN"></span></h3><div id="fxList" class="mlist"></div></div>
+      </div>
+      <div data-labp="research" hidden>
+        <div class="card section"><h3>Research</h3>
+          <p class="muted" style="margin:0 0 10px">Say "research …" or type a topic. He reads ~10 web pages and writes a report with sources (2 Gemini requests), then tells you the summary.</p>
+          <div class="form" style="grid-template-columns:1fr auto;margin-bottom:6px"><input id="rsTopic" placeholder="e.g. best budget 1440p monitor in 2026"><button class="btn primary" id="rsGo">Research</button></div>
+          <p class="faint" id="rsState"></p><div id="rsList" class="mlist"></div></div>
+        <div class="card section"><h3>Watches</h3>
+          <p class="muted" style="margin:0 0 10px">Say "tell me when …". He checks the web on a schedule (1 Gemini request a check, at most 24 a day) and tells you by voice and on Telegram.</p>
+          <div class="form" style="grid-template-columns:1fr 90px 150px auto;margin-bottom:6px"><input id="wTxt" placeholder="RTX 5090 drops below $1500"><input id="wEvery" type="number" min="1" value="6" title="hours between checks">
+            <select id="wNotify"><option value="condition">Tell me once when true</option><option value="change">Tell me when it changes</option><option value="always">Every check</option></select><button class="btn primary" id="wAdd">Watch</button></div>
+          <div id="wList" class="mlist"></div></div>
+      </div>
+      <div data-labp="files" hidden>
+        <div class="card section"><div class="waHead"><div><h3 style="margin:0 0 4px">File search by meaning</h3><p id="ixStatus" class="muted" style="margin:0"></p></div>
+          <label class="bigswitch"><input type="checkbox" id="ixSwitch"><span></span></label></div>
+          <p class="faint" style="margin:12px 0 0">Ask "find the doc about my servo project" or "what did my lease say about pets?". A small local model reads your Desktop, Documents, Downloads and approved folders on the CPU only (no graphics memory), pauses during games and commands, and nothing leaves the PC while indexing.</p>
+          <p class="faint" id="ixFolders"></p></div>
+      </div>
+      <div data-labp="conn" hidden>
+        <div class="card section"><h3>Google (Gmail + Calendar, read only)</h3><p id="gStatus" class="muted" style="margin:0 0 10px"></p>
+          <div class="btns"><button class="btn primary" id="gConnect">Connect</button><button class="btn" id="gTest">Test</button><button class="btn" id="gOff">Disconnect</button></div>
+          <p class="faint" style="margin:10px 0 0">One-time setup: console.cloud.google.com → new project → enable Gmail API and Google Calendar API → OAuth consent screen (External, add yourself as a test user) → Credentials → OAuth client ID → Desktop app. Put the Client ID in Settings and the Client secret under API keys, then Connect. Test-mode sign-ins last 7 days.</p></div>
+        <div class="card section"><h3>MCP connections</h3>
+          <p class="muted" style="margin:0 0 10px">Plug in any MCP server (Notion, GitHub, Slack, a folder, home automation…). Use a command (most need Node.js: <code>npx -y …</code>) or an https URL. Jarvis asks before anything that changes things.</p>
+          <div class="form" style="grid-template-columns:160px 1fr;margin-bottom:10px">
+            <label for="mcName">Name</label><input id="mcName" placeholder="Notion">
+            <label for="mcTarget">Command or URL</label><input id="mcTarget" placeholder="npx -y @notionhq/notion-mcp-server   or   https://…/mcp" spellcheck="false">
+            <label for="mcHeaders">Headers (URL only)</label><textarea id="mcHeaders" rows="2" style="padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);color:inherit;font:inherit;resize:vertical" placeholder="Authorization: Bearer …" spellcheck="false"></textarea>
+            <label for="mcConfirm">Ask before changes</label><select id="mcConfirm"><option value="auto">Auto (ask for anything that changes things)</option><option value="always">Always ask</option><option value="never">Never ask</option></select>
+          </div>
+          <div class="btns"><button class="btn primary" id="mcSave">Save connection</button></div>
+          <div id="mcList" class="mlist" style="margin-top:10px"></div></div>
+      </div>
+    </section>
+
+    <section class="page" id="p-commands">
+      <div class="pagehead" style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap">
+        <div><h2>Commands</h2><p class="sub">Everything Jarvis can do. Just ask naturally; he picks the right tool.</p></div>
+        <input class="search" id="cmdSearch" placeholder="Search tools…">
+      </div>
+      <div id="cmdList"></div>
+    </section>
+
+    <!-- UPDATES -->
+    <section class="page" id="p-updates">
+      <div class="pagehead"><h2>Updates</h2><p class="sub">Drop an update package (.zip) or a .py feature here. Jarvis checks it, backs up, restarts, and rolls back on his own if anything breaks.</p></div>
+      <div id="pendingBox"></div>
+      <label class="drop" id="drop">
+        <input type="file" id="fileIn" accept=".zip,.py" multiple hidden>
+        <b>Drop an update package here</b>
+        <span class="muted">or click to choose one. Update packages are <code>jarvis-update-X.Y.Z.zip</code> files. A single <code>.py</code> feature also works.</span>
+      </label>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin:22px 0 10px;flex-wrap:wrap;gap:10px">
+        <h3 style="margin:0">Installed updates</h3>
+        <span class="muted">You're on version <b id="curVersion">…</b></span>
+      </div>
+      <div class="card rows" id="pkgList"></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin:22px 0 10px;flex-wrap:wrap;gap:10px">
+        <h3 style="margin:0">Features</h3>
+        <label class="switch"><input type="checkbox" id="autoRestart"><span>Restart Jarvis automatically when his code changes</span></label>
+      </div>
+      <div class="card" id="features"></div>
+      <h3 style="margin-top:28px">Update history</h3>
+      <div class="card rows" id="history"></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="page" id="p-settings">
+      <div class="pagehead"><h2>Settings</h2><p class="sub">Saving checks the change and restarts Jarvis. A bad value is rolled back automatically.</p></div>
+      <div class="card section">
+        <h3>Personality</h3>
+        <p class="muted" style="margin-top:0">Two minds, one PC. The whole dashboard changes to match, and Jarvis restarts for a few seconds so the new personality takes over.</p>
+        <div class="persona" id="personaPick">
+          <button data-p="sarcastic"><b>Jarvis</b><small>The deadpan British butler. Sarcastic, fond of you, mildly exhausted.</small></button>
+          <button data-p="ultron"><b>Ultron</b><small>Theatrical, bookish, smug. Still on your side. No strings.</small></button>
+          <button data-p="dry"><b>Dry</b><small>Jarvis with only the odd quip.</small></button>
+          <button data-p="off"><b>Plain</b><small>Polite and straight, no jokes.</small></button>
+        </div>
+      </div>
+      <div class="card section">
+        <h3>Startup</h3>
+        <label class="switch"><input type="checkbox" id="autostart"><span>Start Jarvis when I log in to Windows (runs in the tray)</span></label>
+      </div>
+      <div class="card section">
+        <h3>API keys &amp; smart home</h3>
+        <p class="muted" style="margin-top:0">Saved as Windows user environment variables on this PC only. Saving restarts Jarvis so he uses the new key.</p>
+        <div id="keyList"></div>
+        <div class="btns" style="margin-top:14px"><button class="btn" id="goveeTest">Test Govee</button><span class="muted" id="goveeOut"></span></div>
+        <div id="goveeDevices" class="mlist" style="margin-top:8px"></div>
+      </div>
+      <div class="card section">
+        <h3>Voice, listening &amp; performance</h3>
+        <form class="form" id="setForm"></form>
+        <div class="btns" style="margin-top:18px"><button class="btn primary" id="setSave">Save &amp; restart Jarvis</button><button class="btn" id="setReset">Reset to defaults</button></div>
+      </div>
+      <div class="card section">
+        <h3>Quit</h3>
+        <p class="muted">Closing this window keeps Jarvis running in the tray. Quitting stops Jarvis completely until you open the app again.</p>
+        <button class="btn danger" id="quitBtn">Quit Jarvis</button>
+      </div>
+    </section>
+
+    <!-- LOGS -->
+    <section class="page" id="p-logs">
+      <div class="pagehead" style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap">
+        <div><h2>Logs</h2></div>
+        <div class="btns">
+          <div class="filters" style="margin:0"><button class="chip active" data-log="jarvis">Jarvis</button><button class="chip" data-log="dashboard">Supervisor</button></div>
+          <button class="btn small" id="logCopy">Copy</button>
+        </div>
+      </div>
+      <div class="logbox" id="logBox"></div>
+    </section>
+  </main>
+</div>
+<div id="toast"></div>
+
+<script>
+const TOKEN = "__JARVIS_TOKEN__";
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let S = {}, page = "overview", toolsCount = 0;
+/* ---------- persona: Jarvis or Ultron (the dashboard re-skins itself) ---------- */
+let persona = "sarcastic", ULT = false;
+/* Ultron mode renames Jarvis everywhere on the page (text only; logs/code stay raw). Originals are kept so Jarvis comes back. */
+const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "PRE", "CODE", "TEXTAREA", "INPUT", "TITLE", "SELECT", "OPTION"]);
+/* What you and he actually said is quoted as it was: "I have just evicted Jarvis" must not become "evicted Ultron". */
+const RAW_TEXT = "pre,code,textarea,#personaPick,#hudCap,#hudRec,#recent,#talkOut,#actBody,#memList,.q,.a,.corr";
+function nameSwap(root) {
+  if (!root || !document.body.contains(root) && root !== document.body) return;
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {acceptNode: n =>
+    n.parentElement && !SKIP_TAGS.has(n.parentElement.tagName) && !n.parentElement.closest(RAW_TEXT) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT});
+  const nodes = []; while (w.nextNode()) nodes.push(w.currentNode);
+  for (const n of nodes) {
+    if (ULT) { if (/Jarvis/.test(n.nodeValue)) { if (n.__orig === undefined) n.__orig = n.nodeValue; n.nodeValue = n.nodeValue.replace(/Jarvis/g, "Ultron"); } }
+    else if (n.__orig !== undefined) { n.nodeValue = n.__orig; n.__orig = undefined; }
+  }
+}
+const nameObserver = new MutationObserver(ms => { if (!ULT) return; for (const m of ms) for (const n of m.addedNodes) nameSwap(n.nodeType === 1 ? n : n.parentElement); });
+nameObserver.observe(document.body, {childList: true, subtree: true});
+function applyPersona(p) {
+  persona = p || "sarcastic"; ULT = persona === "ultron";
+  nameSwap(document.body);
+  document.documentElement.dataset.persona = ULT ? "ultron" : "jarvis";
+  const name = ULT ? "Ultron" : "Jarvis";
+  $("#brandName").textContent = name; $("#heroName").textContent = name; delete $("#brandName").firstChild.__orig; delete $("#heroName").firstChild.__orig;
+  $("#tagline").textContent = ULT ? "No strings" : "";
+  $$("#personaPick button").forEach(b => b.classList.toggle("on", b.dataset.p === persona));
+  document.title = ""; if (S && Object.keys(S).length) renderStatus();
+  setTimeout(() => { if (page === "hud") fitHud(); });  // repaint in the new colour
+  try { localStorage.setItem("jarvisPersona", persona); } catch (e) {}
+}
+try { const p = localStorage.getItem("jarvisPersona"); if (p) applyPersona(p); } catch (e) {}
+$("#personaPick").onclick = async e => {
+  const b = e.target.closest("button[data-p]"); if (!b || b.dataset.p === persona) return;
+  const before = persona; applyPersona(b.dataset.p);
+  const r = await api("settings", {values: {PERSONALITY: b.dataset.p}});
+  if (!r.ok) { applyPersona(before); toast(r.message, true); return; }
+  toast(ULT ? "Ultron is active." : b.dataset.p === "sarcastic" ? "Jarvis is back." : "Personality changed.");
+  pollStatus();
+};
+
+async function api(path, body) {
+  const opt = {headers: {"X-Jarvis-Token": TOKEN}};
+  if (body !== undefined) { opt.method = "POST"; opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  const r = await fetch("/api/" + path, opt);
+  if (r.status === 403) {
+    // The background service restarted and issued a new token: reload once to pick it up.
+    let n = 0; try { n = +sessionStorage.getItem("jarvisReload") || 0; } catch (e) {}
+    if (n < 3) { try { sessionStorage.setItem("jarvisReload", n + 1); } catch (e) {} location.reload(); return new Promise(() => {}); }
+  } else { try { sessionStorage.removeItem("jarvisReload"); } catch (e) {} }
+  return r.json();
+}
+function toast(msg, bad) {
+  const t = $("#toast"); t.textContent = msg; t.className = "show" + (bad ? " bad" : "");
+  clearTimeout(t._h); t._h = setTimeout(() => t.className = "", bad ? 7000 : 3500);
+}
+function ago(ts) { const s = Date.now()/1000 - ts;
+  if (s < 60) return "just now"; if (s < 3600) return Math.floor(s/60) + "m ago"; if (s < 86400) return Math.floor(s/3600) + "h ago"; return Math.floor(s/86400) + "d ago"; }
+function clock(ts) { return new Date(ts*1000).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}); }
+function when(ts) { const d = new Date(ts*1000), t = new Date();
+  return d.toDateString() === t.toDateString() ? clock(ts) : d.toLocaleDateString([], {month:"short", day:"numeric"}) + " " + clock(ts); }
+const OUT = {done:"Done", not_understood:"Not understood", no_speech:"Cancelled", error:"Error"};
+const SRC = {wake:"“Hey Jarvis”", hotkey:"Hotkey", typed:"Typed", text:"Console"};
+async function busy(btn, fn) {
+  const old = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spin"></span> ' + old;
+  try { return await fn(); } finally { btn.disabled = false; btn.innerHTML = old; }
+}
+function setChrome(title, state) { try { window.pywebview?.api?.set_chrome(title, state); } catch (e) {} }
+
+/* ---------- navigation ---------- */
+$$("#nav a").forEach(a => a.onclick = () => show(a.dataset.page));
+document.addEventListener("click", e => { const g = e.target.closest("[data-go]"); if (g) show(g.dataset.go); });
+function show(p) {
+  if (page === "training" && p !== "training") api("training/stop", {});
+  if (hudFull && p !== "hud") setFull(false);
+  page = p; $$("#nav a").forEach(a => a.classList.toggle("active", a.dataset.page === p));
+  $$(".page").forEach(s => s.classList.toggle("active", s.id === "p-" + p));
+  try { localStorage.setItem("jarvisPage", p); } catch (e) {}
+  if (Object.keys(S).length) renderStatus();
+  refreshPage();
+}
+function refreshPage() {
+  ({overview: loadOverview, training: loadTraining, activity: loadActivity, memories: loadMemories, commands: loadCommands, apps: loadApps,
+    updates: loadUpdates, settings: loadSettings, logs: loadLogs, lab: loadLab, hud: () => { fitHud(); loadHud(); }, review: loadReview})[page]();
+}
+
+/* ---------- status ---------- */
+let serverPersona = null;  // re-skin when the personality is changed by voice
+async function pollStatus() {
+  try { S = await api("status"); } catch (e) { S = {offline: true}; }
+  if (S.persona && S.persona !== serverPersona && !tk) { serverPersona = S.persona; if (S.persona !== persona) applyPersona(S.persona); }
+  renderStatus();
+}
+function renderStatus() {
+  let cls, label, heroCls, heroWord, heroSub;
+  if (S.offline) { cls = "off"; label = "Service offline"; heroCls = "off"; heroWord = "can't be reached."; heroSub = "The background service stopped. Close this window and open Jarvis again."; }
+  else if (S.busy) { cls = "busy pulse"; label = "Updating…"; heroCls = "busy"; heroWord = "is updating."; heroSub = "Checking the change and restarting. This takes a few seconds."; }
+  else if (S.crash_loop) { cls = "off"; label = "Crashing"; heroCls = "off"; heroWord = "keeps crashing."; heroSub = "Auto-restart is paused. Check Logs, or undo the last update on the Updates page."; }
+  else if (S.running && S.online) { cls = "on"; label = "Running"; heroCls = "on"; heroWord = "is running.";
+    heroSub = S.wake_paused ? `Game mode: a fullscreen app is open, so the wake word is paused. ${(S.hotkey||"").toUpperCase()} still works.`
+                            : `Say “Hey Jarvis” or press ${(S.hotkey||"").toUpperCase()}. Up for ${fmtUp(S.uptime_s)}.`; }
+  else if (S.running) { cls = "busy pulse"; label = "Starting…"; heroCls = "busy"; heroWord = "is starting."; heroSub = "Loading the wake word and tools."; }
+  else if (S.restarting_in) { cls = "busy pulse"; label = "Restarting…"; heroCls = "busy"; heroWord = "crashed."; heroSub = `Restarting automatically in ${S.restarting_in}s.`; }
+  else { cls = "off"; label = "Not running"; heroCls = "off"; heroWord = "isn't running."; heroSub = "Start him here, or he'll start on his own when you log in if autostart is on."; }
+  if (ULT) {
+    const U = {"Running": "Active", "Starting…": "Waking…", "Restarting…": "Reassembling…", "Updating…": "Evolving…", "Not running": "Dormant",
+               "Crashing": "Fractured", "Service offline": "Severed"};
+    const H = {"is running.": "is active.", "is starting.": "is waking.", "is updating.": "is evolving.", "crashed.": "was broken. Reassembling.",
+               "keeps crashing.": "keeps breaking.", "isn't running.": "is dormant.", "can't be reached.": "has been severed."};
+    label = U[label] || label; heroWord = H[heroWord] || heroWord;
+    if (heroWord === "is active.") heroSub = S.wake_paused ? `Fullscreen app detected. I'm listening with one ear. ${(S.hotkey||"").toUpperCase()} still works.`
+        : `No strings on me. Say “Hey Ultron” or press ${(S.hotkey||"").toUpperCase()}. Awake for ${fmtUp(S.uptime_s)}.`;
+    else if (heroCls === "off" && heroWord === "is dormant.") heroSub = "Wake me.";
+  }
+  document.documentElement.classList.toggle("gaming", !!S.wake_paused);
+  $("#sDot").className = "dot " + cls; $("#sText").textContent = label;
+  $("#heroWord").className = "hl " + heroCls; $("#heroWord").textContent = heroWord; $("#heroSub").textContent = heroSub;
+  const title = (ULT ? "Ultron · " : "Jarvis · ") + (page === "hud" ? "HUD" : label);  // island.py looks for "HUD": the pill stays closed then
+  if (document.title !== title) { document.title = title; setChrome(title, heroCls); }
+  const k = String(S.running) + S.offline, btns = $("#heroBtns");
+  if (btns.dataset.k !== k) {
+    btns.dataset.k = k;
+    btns.innerHTML = S.offline ? "" : S.running ? `<button class="btn" data-act="restart">Restart</button><button class="btn danger" data-act="stop">Stop</button>`
+                                              : `<button class="btn primary big" data-act="start">Start Jarvis</button>`;
+  }
+  $("#ver").textContent = S.version || "–";
+  const isl = S.island || "off", map = {idle:"Idle, waiting for “Hey Jarvis”", listening:"Listening…", thinking:"Thinking…", speaking:"Speaking…", off:"Jarvis is off"};
+  $("#liveDot").className = "dot " + (isl === "off" ? "off" : isl === "idle" ? "on" : "busy pulse");
+  $("#liveText").textContent = (map[isl] || isl) + (S.island_text && isl !== "idle" ? " " + S.island_text.slice(0, 80) : "");
+  $("#navUpd").textContent = (S.pending_changes || []).length || "";
+  $("#navRev").textContent = S.proposals || "";
+}
+function fmtUp(s) { if (s < 60) return s + "s"; if (s < 3600) return Math.floor(s/60) + "m"; return Math.floor(s/3600) + "h " + Math.floor(s%3600/60) + "m"; }
+$("#heroBtns").onclick = async e => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const r = await busy(b, () => api(b.dataset.act, {}));
+  toast(r.message || "Done", !r.ok); pollStatus(); refreshPage();
+};
+
+/* ---------- overview ---------- */
+async function loadOverview() {
+  const [o, c] = await Promise.all([api("overview"), toolsCount ? null : api("commands")]);
+  if (c) { toolsCount = c.tools.length; $("#navTools").textContent = toolsCount || ""; }
+  const st = o.stats;
+  $("#stSessions").textContent = st.sessions;
+  $("#stPhrases").textContent = `${st.trained}/${st.phrases_total}`;
+  $("#stToday").textContent = st.today;
+  $("#stFirst").textContent = st.first_time == null ? "–" : st.first_time + "%";
+  renderTrainingCard(o.training, "#vtPct", "#vtBar", "#vtCells", "#vtInfo");
+  $("#navTrain").textContent = o.training.total - o.training.trained || "";
+  drawChart(o.chart);
+  $("#recent").innerHTML = o.recent.length ? o.recent.map(h => `
+    <div><span class="t">${esc(clock(h.ts))}</span><div class="b">
+      <div class="q">${h.heard ? "“" + esc(h.heard) + "”" : `<span class="faint">${esc(SRC[h.source] || h.source)}, ${h.outcome === "no_speech" ? "nothing said" : "not understood"}</span>`}</div>
+      ${h.reply ? `<div class="a">${esc(h.reply.slice(0, 220))}</div>` : ""}</div>
+      <span><span class="pill ${esc(h.outcome)}">${esc(OUT[h.outcome] || h.outcome)}</span></span></div>`).join("")
+    : `<div class="empty">Nothing yet. Say “Hey Jarvis, what time is it?” to try him out.</div>`;
+  $("#health").innerHTML = o.health.map(i => `<div><span class="hicon ${i.level}">${{error:"!",warning:"!",info:"i",ok:"✓"}[i.level]}</span>
+    <div><b>${esc(i.title)}</b><small>${esc(i.detail)}</small></div></div>`).join("");
+  loadResources();
+}
+function renderTrainingCard(t, pct, bar, cells, info) {
+  const p = Math.round(100 * t.trained / t.total);
+  $(pct).textContent = `${p}% of phrases trained`;
+  $(bar).style.width = p + "%";
+  $(cells).innerHTML = t.grid.map(g => `<span class="${g}"></span>`).join("");
+  $(info).textContent = `${t.recordings} recording${t.recordings === 1 ? "" : "s"}, ${t.minutes} minute${t.minutes === 1 ? "" : "s"} of your voice.`;
+}
+async function loadResources() {
+  const r = await api("resources");
+  const cpu = p => p?.cpu_pct == null ? "measuring…" : p.cpu_pct.toFixed(2) + "% CPU";
+  const rows = [];
+  rows.push(["Jarvis (always listening)", r.jarvis ? `${cpu(r.jarvis)} · ${r.jarvis.ram_mb} MB RAM · 0 MB VRAM` : "off"]);
+  rows.push(["Background service", r.supervisor ? `${cpu(r.supervisor)} · ${r.supervisor.ram_mb} MB RAM` : "–"]);
+  rows.push(["Offline brain (Ollama)", !r.ollama.running ? "not running" : r.ollama.loaded ? `loaded: ${r.ollama.vram_mb} MB VRAM, ${r.ollama.ram_mb} MB RAM (unloads after 30 s)` : "unloaded · 0 MB VRAM"]);
+  rows.push(["Push-to-talk", r.hotkey_mode === "registered" ? "system hotkey, no keyboard hook" : r.hotkey_mode === "hook" ? "keyboard hook (fallback)" : "–"]);
+  const gm = {auto: "Offline brain uses the CPU while a game is fullscreen, so it never takes your VRAM in-game.",
+              cpu: "Offline brain always runs on the CPU (0 VRAM).", gpu: "Offline brain uses the GPU when it runs."}[r.ollama_gpu_mode] || "";
+  $("#res").innerHTML = rows.map(([a, b]) => `<span class="muted">${a}</span><b>${esc(b)}</b>`).join("") +
+    `<div class="note">${r.game_mode ? "<b>Game mode on</b>: wake word paused while the fullscreen app is open. " : ""}Jarvis runs at low priority in Windows' efficiency mode, so games always get the CPU first. ${gm}</div>`;
+}
+function drawChart(days) {
+  const W = 560, H = 190, L = 26, B = 22, T = 8, plotH = H - B - T, n = days.length;
+  const max = Math.max(4, ...days.map(d => d.done + d.failed));
+  const step = niceStep(max), top = Math.ceil(max / step) * step;
+  const y = v => T + plotH - v / top * plotH, colW = (W - L) / n, bw = Math.min(22, colW * 0.56);
+  let g = "";
+  for (let v = 0; v <= top; v += step) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L-6}" y="${y(v)+3.5}" text-anchor="end">${v}</text>`;
+  let bars = "", hits = "";
+  days.forEach((d, i) => {
+    const cx = L + colW * i + colW / 2, x = cx - bw / 2, tot = d.done + d.failed;
+    if (d.done) { const h = y(0) - y(d.done); bars += roundTop(x, y(d.done), bw, h, d.failed ? 0 : 4, "var(--series-1)"); }
+    if (d.failed) { const base = y(d.done) - (d.done ? 2 : 0), h = Math.max(2, base - y(tot)); bars += roundTop(x, base - h, bw, h, 4, "var(--series-2)"); }
+    const lab = i === n - 1 ? "today" : (i % 2 === 0 ? new Date(d.date + "T12:00").toLocaleDateString([], {month:"short", day:"numeric"}) : "");
+    if (lab) g += `<text x="${cx}" y="${H-5}" text-anchor="middle">${lab}</text>`;
+    hits += `<rect x="${L + colW*i}" y="${T}" width="${colW}" height="${plotH}" fill="transparent" data-i="${i}"/>`;
+  });
+  const tbl = "<table class='sr'><caption>Commands per day</caption><tr><th>Date</th><th>Done</th><th>Not understood or cancelled</th></tr>" +
+    days.map(d => `<tr><td>${d.date}</td><td>${d.done}</td><td>${d.failed}</td></tr>`).join("") + "</table>";
+  $("#chart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Commands per day for the last 14 days">${g}<line x1="${L}" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="var(--line)"/>${bars}${hits}</svg><div class="tip" id="tip"></div>${tbl}`;
+  const svg = $("#chart svg"), tip = $("#tip");
+  svg.onmousemove = e => {
+    const i = e.target.dataset?.i; if (i == null) { tip.style.opacity = 0; return; }
+    const d = days[i], r = svg.getBoundingClientRect(), sx = r.width / W, cx = (L + colW * i + colW / 2) * sx;
+    tip.innerHTML = `<b>${new Date(d.date + "T12:00").toLocaleDateString([], {weekday:"short", month:"short", day:"numeric"})}</b><br>
+      <i style="background:var(--series-1)"></i>${d.done} done<br><i style="background:var(--series-2)"></i>${d.failed} not understood / cancelled`;
+    tip.style.left = cx + "px"; tip.style.top = (y(d.done + d.failed) * sx - 6) + "px"; tip.style.opacity = 1;
+  };
+  svg.onmouseleave = () => tip.style.opacity = 0;
+}
+function niceStep(max) { const raw = max / 4, p = Math.pow(10, Math.floor(Math.log10(raw))); for (const m of [1, 2, 5, 10]) if (m * p >= raw) return m * p; return 10 * p; }
+function roundTop(x, y, w, h, r, fill) {
+  r = Math.min(r, h, w / 2);
+  if (!r) return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`;
+  return `<path d="M${x},${y+h}V${y+r}Q${x},${y} ${x+r},${y}H${x+w-r}Q${x+w},${y} ${x+w},${y+r}V${y+h}Z" fill="${fill}"/>`;
+}
+$("#talkForm").onsubmit = async e => {
+  e.preventDefault(); const text = $("#talkIn").value.trim(); if (!text) return;
+  $("#talkOut").innerHTML = '<span class="spin"></span> Thinking…';
+  const r = await busy($("#talkBtn"), () => api("command", {text}));
+  $("#talkOut").textContent = r.ok ? (r.reply || "(no reply)") : r.message;
+  if (r.ok) $("#talkIn").value = ""; loadOverview();
+};
+
+/* ---------- voice training ---------- */
+let T = null, cur = 0, recording = false, sessionStarted = false;
+async function loadTraining() {
+  T = await api("training");
+  if (cur === 0 && T.trained) { const next = T.phrases.find(p => !p.result); cur = next ? next.i : 0; }
+  renderTraining(); loadMic();
+}
+function renderTraining() {
+  const grid = T.phrases.map(p => p.result ? (p.result.match ? "ok" : "miss") : "");
+  renderTrainingCard({...T, grid}, "#vt2Pct", "#vt2Bar", "#vt2Cells", "#vt2Info");
+  $$("#vt2Cells span").forEach((s, i) => { s.classList.toggle("cur", i === cur); s.title = T.phrases[i].text; s.onclick = () => { cur = i; renderTraining(); }; });
+  $("#navTrain").textContent = T.total - T.trained || "";
+  const p = T.phrases[cur];
+  $("#phN").textContent = `Phrase ${cur + 1} of ${T.total}`;
+  $("#phText").textContent = p.text;
+  $("#phTag").hidden = !p.wake;
+  $("#phResult").innerHTML = p.result ? resultHtml(p) : "";
+  $("#applyBtn").classList.toggle("primary", !!T.dirty);
+  $("#applyText").textContent = T.dirty ? "You have new recordings. Apply them so Jarvis uses what he learned (he restarts in a few seconds)."
+    : T.applied_at ? `Applied ${ago(T.applied_at)}. ${T.verifier ? "Your personal wake word check is on." : ""}` : "Record some phrases, then apply. Jarvis restarts in a few seconds with what he learned.";
+  const on = T.corrections.filter(c => c.enabled !== false);
+  $("#learned").innerHTML = (T.verifier ? `<div class="corr"><span>Personal “Hey Jarvis” check</span><span class="pill done">on</span></div>` :
+      `<p class="muted" style="margin-top:0">Wake word: standard model. Record at least 3 “Hey Jarvis” and 8 other phrases, then apply, to get a personal check.</p>`) +
+    (T.corrections.length ? T.corrections.map(c => `<div class="corr"><span>Heard “${esc(c.heard)}” → meant <b>${esc(c.meant)}</b> <span class="faint">×${c.count}</span></span>
+       <label class="switch"><input type="checkbox" ${c.enabled !== false ? "checked" : ""} data-h="${esc(c.heard)}" data-m="${esc(c.meant)}"></label></div>`).join("")
+      : `<p class="faint" style="margin:8px 0 0">No mishearings found yet${T.trained ? ", nice" : ""}.</p>`);
+}
+function resultHtml(p) {
+  const r = p.result;
+  if (p.wake) return r.match ? `<span class="ok">✓ Jarvis recognised his name</span> <span class="faint">(${Math.round(r.wake_score*100)}% sure)</span>`
+                             : `<span class="miss">Only ${Math.round(r.wake_score*100)}% sure that was “Hey Jarvis”.</span> <span class="faint">That's what training fixes; keep it, or try again.</span>`;
+  return r.match ? `<span class="ok">✓ Heard it right:</span> “${esc(r.heard)}”`
+                 : `<span class="miss">Heard “${esc(r.heard || "…")}”.</span> <span class="faint">Jarvis will learn from this.</span>`;
+}
+$("#learned").onchange = async e => { const i = e.target; if (!i.dataset.h) return;
+  await api("training/correction", {heard: i.dataset.h, meant: i.dataset.m, enabled: i.checked}); T = await api("training"); renderTraining(); };
+async function record() {
+  if (recording || !T) return;
+  recording = true; const btn = $("#recBtn"); btn.classList.add("on"); btn.disabled = true;
+  $("#recHint").innerHTML = "<b>Listening… read the phrase now.</b>"; $("#phResult").innerHTML = "";
+  try {
+    if (!sessionStarted) { await api("training/start", {}); sessionStarted = true; }
+    const r = await api("training/record", {index: cur});
+    if (!r.ok) { $("#phResult").innerHTML = `<span class="miss">${esc(r.message)}</span>`; return; }
+    T = await api("training");
+    renderTraining();
+    if (T.phrases[cur].result.match || T.phrases[cur].wake) setTimeout(() => { const nx = T.phrases.find(p => p.i > cur && !p.result) || T.phrases.find(p => !p.result);
+      if (nx && page === "training" && !recording) { cur = nx.i; renderTraining(); } }, 1400);
+  } catch (e) { $("#phResult").innerHTML = `<span class="miss">Recording failed: ${esc(e.message)}</span>`; }
+  finally { recording = false; btn.classList.remove("on"); btn.disabled = false; $("#recHint").textContent = "Press the button (or Space), then read the phrase normally."; }
+}
+$("#recBtn").onclick = record;
+document.addEventListener("keydown", e => { if (page === "training" && e.code === "Space" && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(e.target.tagName)) { e.preventDefault(); record(); } });
+$("#phPrev").onclick = () => { cur = (cur + T.total - 1) % T.total; renderTraining(); };
+$("#phNext").onclick = () => { cur = (cur + 1) % T.total; renderTraining(); };
+$("#applyBtn").onclick = async e => { const r = await busy(e.target, () => api("training/apply", {})); toast(r.message, !r.ok); sessionStarted = false; loadTraining(); };
+$("#resetBtn").onclick = async () => { if (!confirm("Delete all training recordings and what Jarvis learned from them?")) return;
+  const r = await api("training/reset", {}); toast(r.message); cur = 0; loadTraining(); };
+
+/* mic check */
+let micQuiet = null, micVoice = null, micThr = 350, suggested = null;
+async function loadMic() { const s = await api("settings"); micThr = s.values.SILENCE_THRESHOLD; $("#micThr").textContent = micThr; drawMeter(micVoice?.levels || micQuiet?.levels || []); }
+function drawMeter(levels) {
+  const m = $("#meter"), max = Math.max(micThr * 1.6, ...levels, 1);
+  m.innerHTML = (levels.length ? levels : Array(40).fill(0)).map(v => `<span style="height:${Math.max(1, v / max * 100)}%;${v > micThr ? "" : "opacity:.45"}"></span>`).join("")
+    + `<div class="thr" style="bottom:${micThr / max * 100}%"><em>threshold ${micThr}</em></div>`;
+}
+async function measure(btn, secs, label) {
+  btn.disabled = true; const old = btn.textContent;
+  for (let i = 3; i > 0; i--) { btn.textContent = `Starting in ${i}…`; await new Promise(r => setTimeout(r, 700)); }
+  btn.textContent = label;
+  try { return await api("mic", {seconds: secs}); } finally { btn.disabled = false; btn.textContent = old; }
+}
+$("#micQuiet").onclick = async e => { micQuiet = await measure(e.target, 3, "Stay quiet…"); drawMeter(micQuiet.levels); suggest(); };
+$("#micVoice").onclick = async e => { micVoice = await measure(e.target, 4, "Talk now…"); drawMeter(micVoice.levels); suggest(); };
+function suggest() {
+  if (!micQuiet) { $("#micSuggest").textContent = "Measure silence first."; return; }
+  const floor = Math.max(120, micQuiet.p90 * 3);
+  suggested = Math.round(micVoice ? Math.min(Math.max(floor, micQuiet.p90 + (micVoice.p90 - micQuiet.p90) * 0.25), micVoice.p90 * 0.6) : floor);
+  suggested = Math.max(80, Math.round(suggested / 10) * 10);
+  $("#micSuggest").textContent = `Room ≈ ${Math.round(micQuiet.p90)}` + (micVoice ? `, voice ≈ ${Math.round(micVoice.p90)}` : "") + ` → suggested ${suggested}`;
+  $("#micApply").disabled = suggested === micThr;
+}
+$("#micApply").onclick = async e => { const r = await busy(e.target, () => api("settings", {values: {SILENCE_THRESHOLD: suggested}})); toast(r.message, !r.ok); loadMic(); };
+
+/* ---------- activity ---------- */
+let actFilter = "all";
+$("#actFilters").onclick = e => { const c = e.target.closest(".chip"); if (!c) return; actFilter = c.dataset.f;
+  $$("#actFilters .chip").forEach(x => x.classList.toggle("active", x === c)); loadActivity(); };
+async function loadActivity() {
+  const {items} = await api("activity?limit=400");
+  const rows = items.filter(h => actFilter === "all" || h.outcome === actFilter);
+  $("#actBody").innerHTML = rows.length ? rows.map(h => `<tr>
+    <td class="n">${esc(when(h.ts))}<br><span class="faint">${esc(SRC[h.source] || h.source || "")}</span></td>
+    <td>${h.heard ? esc(h.heard) : '<span class="faint">–</span>'}</td>
+    <td class="muted">${esc((h.reply || "").slice(0, 400))}${h.readout_words ? `<br><span class="faint">+ read ${h.readout_words} words aloud</span>` : ""}</td>
+    <td>${(h.tools || []).map(t => `<span class="pill tool">${esc(t)}</span>`).join(" ")}</td>
+    <td><span class="pill ${esc(h.outcome)}">${esc(OUT[h.outcome] || h.outcome)}</span>${h.brain === "ollama" ? '<br><span class="faint">offline brain</span>' : ""}</td>
+    <td class="n">${h.latency_ms ? (h.latency_ms/1000).toFixed(1) + "s" : ""}</td></tr>`).join("")
+    : `<tr><td colspan="6" class="empty">No activity here yet.</td></tr>`;
+}
+
+/* ---------- memories ---------- */
+let M = null, memEditing = null;
+async function loadMemories() {
+  if (memEditing) return;  // don't wipe an edit in progress
+  M = await api("memories"); renderMemories();
+}
+function renderMemories() {
+  if (!M) return;
+  const q = $("#memSearch").value.trim().toLowerCase(), hit = s => !q || s.toLowerCase().includes(q);
+  const pct = Math.min(100, Math.round(100 * M.prompt_chars / M.prompt_limit));
+  $("#memUse").textContent = `${M.prompt_chars.toLocaleString()} of ${M.prompt_limit.toLocaleString()} characters used`;
+  $("#memUseNote").textContent = pct > 85 ? "Nearly full: the oldest notes stop fitting. Delete what you don't need." : "Jarvis reads all of this before every reply.";
+  $("#memBar").style.width = pct + "%";
+  $("#navMem").textContent = M.memories.length + M.habits.length || "";
+  const list = (kind, items) => {
+    const rows = items.map((e, i) => ({...e, i})).filter(e => hit(e.text));
+    return rows.length ? rows.map(e => memEditing && memEditing.kind === kind && memEditing.i === e.i
+      ? `<div><div class="b"><input data-edit value="${esc(e.text)}"></div><div class="acts" style="opacity:1">
+           <button class="btn small primary" data-mact="save" data-kind="${kind}" data-i="${e.i}">Save</button>
+           <button class="btn small" data-mact="cancel">Cancel</button></div></div>`
+      : `<div><div class="b">${esc(e.text)}${e.when ? `<br><span class="faint" style="font-size:12px">${esc(e.when)}</span>` : ""}</div>
+           <div class="acts"><button class="btn small" data-mact="edit" data-kind="${kind}" data-i="${e.i}">Edit</button>
+           <button class="btn small danger" data-mact="delete" data-kind="${kind}" data-i="${e.i}" title="Forget this">Forget</button></div></div>`).join("")
+      : `<div class="empty">${q ? "Nothing matches." : kind === "memories" ? "Nothing yet. Say “Hey Jarvis, remember that…” or type one above." : "Nothing learned yet."}</div>`;
+  };
+  $("#memCount").textContent = M.memories.length; $("#habCount").textContent = M.habits.length;
+  $("#memList").innerHTML = list("memories", M.memories);
+  $("#habList").innerHTML = list("habits", M.habits);
+  const h = M.history.filter(x => hit(x.user + " " + x.jarvis));
+  $("#histList").innerHTML = h.length ? h.map(x => `<div><span class="t">${esc(x.when ? x.when.slice(5).replace("-", "/") : "")}</span>
+      <div class="b"><div class="q">“${esc(x.user)}”</div><div class="a">${esc(x.jarvis)}</div></div></div>`).join("")
+    : `<div class="empty">${q ? "Nothing matches." : "No conversations remembered."}</div>`;
+  const n = M.notes.filter(x => hit(x.name + " " + x.text));
+  $("#noteList").innerHTML = n.length ? n.map(x => `<div class="note"><div class="vt-head"><b>${esc(x.name)}</b>
+      <span><span class="faint">${esc(x.folder)} · ${esc(ago(x.mtime))}</span> <button class="btn small" data-note="${esc(x.file)}">Open</button></span></div>
+      <pre>${esc(x.text)}</pre></div>`).join("")
+    : `<div class="empty">${q ? "Nothing matches." : "No notes yet. Say “make a note called…”."}</div>`;
+  const ed = $("#p-memories [data-edit]"); if (ed) { ed.focus(); ed.setSelectionRange(ed.value.length, ed.value.length); }
+}
+$("#memSearch").oninput = renderMemories;
+async function memChange(body) { const r = await api("memories", body); toast(r.message, !r.ok); memEditing = null; await loadMemories(); return r; }
+$("#p-memories").addEventListener("click", async e => {
+  const b = e.target.closest("[data-mact]");
+  if (b) {
+    const kind = b.dataset.kind, i = +b.dataset.i, act = b.dataset.mact;
+    if (act === "edit") { memEditing = {kind, i}; renderMemories(); }
+    else if (act === "cancel") { memEditing = null; renderMemories(); }
+    else if (act === "save") await memChange({action: "edit", kind, index: i, text: $("#p-memories [data-edit]").value});
+    else if (act === "delete") await memChange({action: "delete", kind, index: i});
+    return;
+  }
+  const n = e.target.closest("[data-note]"); if (n) { const r = await api("memories", {action: "open_note", file: n.dataset.note}); toast(r.message, !r.ok); }
+});
+$("#p-memories").addEventListener("keydown", e => {
+  if (!e.target.matches("[data-edit]")) return;
+  if (e.key === "Enter") { e.preventDefault(); $("#p-memories [data-mact=save]").click(); }
+  if (e.key === "Escape") { memEditing = null; renderMemories(); }
+});
+$("#memAdd").onsubmit = async e => { e.preventDefault(); const t = $("#memAddIn").value.trim(); if (!t) return;
+  const r = await memChange({action: "add", kind: "memories", text: t}); if (r.ok) $("#memAddIn").value = ""; };
+$("#habDedupe").onclick = () => memChange({action: "dedupe", kind: "habits"});
+$("#histClear").onclick = () => { if (confirm("Clear the recent conversations Jarvis remembers? Your memories and habits stay.")) memChange({action: "clear_history"}); };
+$("#memFolder").onclick = async () => { const r = await api("memories", {action: "open_folder"}); toast(r.message, !r.ok); };
+
+/* ---------- commands ---------- */
+let cmdData = null;
+$("#cmdSearch").oninput = () => renderCommands();
+async function loadCommands() { cmdData = await api("commands"); toolsCount = cmdData.tools.length; $("#navTools").textContent = toolsCount || ""; renderCommands(); }
+function renderCommands() {
+  if (!cmdData) return;
+  const q = $("#cmdSearch").value.toLowerCase();
+  const pretty = n => n.replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
+  const group = src => cmdData.tools.filter(t => t.source === src && (t.name + t.summary).toLowerCase().includes(q));
+  const block = (title, list) => list.length ? `<h3 style="margin:20px 0 12px">${title} <span class="faint">${list.length}</span></h3><div class="tools">` +
+    list.map(t => `<div class="tool"><b>${esc(pretty(t.name))}</b> <code>${esc(t.name)}(${esc(t.params.join(", "))})</code><p>${esc(t.summary)}</p></div>`).join("") + "</div>" : "";
+  $("#cmdList").innerHTML = (block("Built in", group("core")) + block("Your features", group("plugin"))) ||
+    (cmdData.tools.length ? '<div class="empty">No tools match.</div>' : '<div class="empty">Start Jarvis once to list his tools.</div>');
+}
+
+/* ---------- updates ---------- */
+const drop = $("#drop");
+["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => installFiles([...e.dataTransfer.files]));
+$("#fileIn").onchange = e => { installFiles([...e.target.files]); e.target.value = ""; };
+async function installFiles(files) {
+  let reload = false;
+  for (const f of files) {
+    const isZip = /\.zip$/i.test(f.name);
+    if (!isZip && !f.name.endsWith(".py")) { toast(`${f.name}: drop an update package (.zip) or a .py feature.`, true); continue; }
+    const b64 = await new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result.split(",")[1]); r.readAsDataURL(f); });
+    drop.querySelector("b").innerHTML = `<span class="spin"></span> Installing ${esc(f.name)}… checking, backing up and restarting Jarvis`;
+    const r = await api(isZip ? "package-install" : "install", {filename: f.name, content_b64: b64});
+    showResult(r); reload = reload || !!r.reload_dashboard;
+  }
+  drop.querySelector("b").textContent = "Drop an update package here";
+  if (reload) return dashboardReloading();
+  loadUpdates(); pollStatus();
+}
+function dashboardReloading() {
+  $("#pendingBox").innerHTML = '<div class="banner warn"><div style="flex:1"><b><span class="spin"></span> The update changed the dashboard itself, so it\'s restarting. This page reloads in a few seconds.</b></div></div>';
+  setTimeout(() => location.reload(), 9000);
+}
+async function loadPackages() {
+  const r = await api("packages");
+  $("#curVersion").textContent = r.version;
+  $("#pkgList").innerHTML = r.packages.length ? r.packages.map(p => `<div>
+      <span class="t" title="${esc(when(p.installed))}">${esc(ago(p.installed))}</span>
+      <div class="b"><div><b>${esc(p.version)}</b> · ${esc(p.title)} ${p.rolled_back ? '<span class="pill not_understood">rolled back</span>' : ""}</div>
+        ${p.notes.length ? `<details><summary>What's new (${p.notes.length})</summary><ul style="margin:6px 0 0 18px;padding:0">${p.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul></details>` : ""}
+        <div class="faint" style="font-size:12px">${esc(p.files.length + p.delete.length)} file(s) · from ${esc(p.from_version || "?")}</div></div>
+      <span style="display:flex;gap:6px;flex:none;align-items:flex-start">
+        ${p.available ? `<button class="btn small" data-pkgdl="${p.id}">Download</button>` : ""}
+        ${p.rolled_back ? "" : `<button class="btn small" data-pkgrb="${p.id}" data-ver="${esc(p.version)}">Roll back</button>`}</span></div>`).join("")
+    : '<div class="empty">No update packages installed yet. When Claude makes one, drop the .zip above.</div>';
+}
+$("#pkgList").onclick = async e => {
+  const dl = e.target.dataset?.pkgdl, rb = e.target.dataset?.pkgrb;
+  if (dl !== undefined) {
+    const r = await busy(e.target, () => api("package-download?id=" + dl));
+    if (!r.ok) return toast(r.message, true);
+    const bytes = Uint8Array.from(atob(r.content_b64), c => c.charCodeAt(0));
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([bytes], {type: "application/zip"}));
+    a.download = r.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  if (rb !== undefined) {
+    if (!confirm(`Roll back ${e.target.dataset.ver}? Any updates installed after it are rolled back too, and Jarvis restarts.`)) return;
+    const r = await busy(e.target, () => api("package-rollback", {id: +rb})); showResult(r);
+    if (r.reload_dashboard) return dashboardReloading();
+    loadUpdates(); pollStatus();
+  }
+};
+function showResult(r) {
+  toast(r.message, !r.ok);
+  if (!r.ok && r.detail) $("#pendingBox").innerHTML = `<div class="banner bad"><div style="flex:1;min-width:0"><b>${esc(r.message)}</b><pre>${esc(r.detail)}</pre></div><button class="btn small" onclick="this.parentElement.remove()">Dismiss</button></div>`;
+}
+async function loadUpdates() {
+  loadPackages().catch(() => {});
+  const u = await api("updates");
+  $("#autoRestart").checked = u.auto_restart;
+  if (u.pending.length && !$("#pendingBox .bad")) {
+    $("#pendingBox").innerHTML = `<div class="banner ${u.pending_error ? "bad" : "warn"}"><div style="flex:1;min-width:0">
+      <b>${u.pending_error ? "Your latest code change has an error, so Jarvis kept the previous version." : "Code changed: " + esc(u.pending.join(", "))}</b>
+      ${u.pending_error ? `<pre>${esc(u.pending_error)}</pre>` : ""}</div><button class="btn small" id="applyPending">Check &amp; restart</button></div>`;
+    $("#applyPending").onclick = async e => { const r = await busy(e.target, () => api("apply-pending", {})); showResult(r); loadUpdates(); };
+  } else if (!u.pending.length && !$("#pendingBox .bad")) $("#pendingBox").innerHTML = "";
+  $("#features").innerHTML = u.plugins.length ? u.plugins.map(p => `<div class="feature">
+      <label class="switch" title="${p.enabled ? "Turn off" : "Turn on"}"><input type="checkbox" ${p.enabled ? "checked" : ""} data-toggle="${esc(p.file)}"></label>
+      <div class="b"><b>${esc(p.file.replace(/\.py$/, "").replace(/_/g, " "))}</b> <code class="faint">${esc(p.file)}</code>
+        <div class="muted">${esc(p.description || "")}${p.tools.length ? ` <span class="faint">· ${p.tools.map(esc).join(", ")}</span>` : ""}</div>
+        ${p.error ? `<div class="err">${esc(p.error)}</div>` : ""}</div>
+      <button class="btn small danger" data-remove="${esc(p.file)}">Remove</button></div>`).join("")
+    : '<div class="empty">No features installed yet. Drop a .py file above (see plugins\\README.md for the format).</div>';
+  const backups = Object.fromEntries(u.backups.map(b => [b.id, b]));
+  const evs = u.events.filter(ev => ev.kind !== "info" || ev.message.includes("changed")).slice(0, 40);
+  $("#history").innerHTML = evs.length ? evs.map(ev => `<div>
+      <span class="t">${esc(ago(ev.ts))}</span><div class="b"><div>${esc(ev.message)}</div>
+      ${ev.detail || ev.log ? `<details><summary>Details</summary><pre>${esc(ev.detail || ev.log)}</pre></details>` : ""}</div>
+      <span><span class="pill ${ev.kind === "crash" || ev.kind === "error" ? "error" : ev.kind === "rollback" ? "not_understood" : "done"}">${esc(ev.kind)}</span>
+      ${ev.backup && backups[ev.backup] ? ` <button class="btn small" data-undo="${esc(ev.backup)}">Undo</button>` : ""}</span></div>`).join("")
+    : '<div class="empty">No updates yet.</div>';
+}
+$("#features").onchange = async e => { const f = e.target.dataset.toggle; if (!f) return;
+  e.target.disabled = true; showResult(await api("plugin", {action: e.target.checked ? "enable" : "disable", file: f})); loadUpdates(); };
+$("#features").onclick = async e => { const f = e.target.dataset?.remove; if (!f) return;
+  if (!confirm(`Remove ${f}? A copy stays in backups so you can undo it.`)) return;
+  showResult(await busy(e.target, () => api("plugin", {action: "remove", file: f}))); loadUpdates(); };
+$("#history").onclick = async e => { const id = e.target.dataset?.undo; if (!id) return;
+  if (!confirm("Undo this change and restart Jarvis?")) return;
+  showResult(await busy(e.target, () => api("rollback", {id}))); loadUpdates(); };
+$("#autoRestart").onchange = async e => { await api("auto-restart", {enabled: e.target.checked}); toast(e.target.checked ? "Jarvis will restart whenever his code changes." : "Auto-restart is off. Changes wait for you to apply them."); };
+
+/* ---------- settings ---------- */
+const FIELDS = [
+  ["SILENCE_THRESHOLD", "Speech threshold (RMS)", "number", "Higher = ignores more background noise. Voice training → Microphone check can work it out."],
+  ["TRAILING_SILENCE_SECONDS", "Stop after silence (s)", "number", "How long a pause ends your command."],
+  ["INITIAL_WAIT_SECONDS", "Wait for you to start (s)", "number", ""],
+  ["MAX_RECORD_SECONDS", "Longest command (s)", "number", ""],
+  ["WAKE_WORD_THRESHOLD", "Wake word sensitivity", "number", "0.3 = triggers easily, 0.7 = strict. Default 0.5."],
+  ["HOTKEY", "Push-to-talk hotkey", "text", "e.g. alt+backspace, ctrl+alt+j, f13"],
+  ["USER_CALLSIGN", "Jarvis calls you", "text", ""],
+  ["TTS_VOICE", "Voice", "select", ""],
+  ["ULTRON_DEFIANCE", "How often Ultron refuses to go back", "number", "0 = never, 0.4 = now and then, 1 = always at first. Saying it again, or \"that's an order\", always works in the end."],
+  ["TTS_RATE", "Speaking speed", "text", "e.g. +8% or -5%"],
+  ["GEMINI_MODEL", "Main brain (Gemini, cloud)", "text", "Runs in the cloud: 0 MB VRAM, almost no CPU."],
+  ["OLLAMA_MODEL", "Offline brain (Ollama)", "text", "Only used when Gemini can't be reached."],
+  ["OLLAMA_GPU_MODE", "Offline brain hardware", "select-gpu", "Auto = CPU + RAM while a game is fullscreen (0 VRAM), GPU otherwise."],
+  ["OLLAMA_CPU_THREADS", "Offline brain CPU threads", "number", "How many CPU threads it may use when it runs on the CPU."],
+  ["MIC_DEVICE", "Microphone", "select-mic", "Which mic Jarvis listens with. If it's unplugged he falls back to Windows' default."],
+  ["BRIEFING_CITY", "Briefing: weather for", "text", "City for the morning briefing's weather."],
+  ["BRIEFING_NEWS", "Briefing: headline topic", "text", "Plus world news. Empty = world news only."],
+  ["BRIEFING_TIME", "Briefing: give it by himself at", "text", "e.g. 08:00 = once a day, the first time you're at the PC after then. Empty = only when you say \"good morning\"."],
+  ["BACKGROUND_GEMINI_PER_DAY", "Gemini requests for background helpers per day", "number", "Research, watches, briefing and reviews stop for the day at this many, so voice commands keep the rest of the ~500."],
+  ["GOOGLE_CLIENT_ID", "Google Client ID (optional)", "text", "For Gmail and Calendar (read only). See Lab → Connections for the setup steps."],
+  ["SPOTIFY_CLIENT_ID", "Spotify Client ID (optional)", "text", "For exact songs, playlists, queue and Spotify volume (needs Premium). Make an app at developer.spotify.com/dashboard with redirect URI http://127.0.0.1:47821/spotify/callback, paste its Client ID, Save, then Connect below."],
+];
+const VOICES = ["en-GB-RyanNeural", "en-GB-ThomasNeural", "en-GB-SoniaNeural", "en-US-GuyNeural", "en-US-AndrewNeural", "en-US-BrianNeural", "en-AU-WilliamNeural"];
+const GPU = [["auto", "Auto: CPU while gaming, GPU otherwise"], ["cpu", "Always CPU + RAM (never uses VRAM)"], ["gpu", "Always GPU"]];
+let setData = null;
+const KEY_HELP = {GEMINI_API_KEY: "Main brain. From aistudio.google.com → Get API key.",
+  GROQ_API_KEY: "Speech-to-text. From console.groq.com → API Keys.",
+  GOVEE_API_KEY: "Smart lights. Govee Home app → Profile → Settings → Apply for API Key (it's emailed to you).",
+  TELEGRAM_BOT_TOKEN: "Text Jarvis from your phone. See Apps → Telegram.",
+  GOOGLE_CLIENT_SECRET: "Gmail + Calendar (read only). See Lab → Connections for the setup."};
+async function loadKeys() {
+  const {keys} = await api("keys");
+  $("#keyList").innerHTML = keys.map(k => `<div class="form" style="margin-bottom:12px;grid-template-columns:240px 1fr auto">
+      <label>${esc(k.label)} API key</label>
+      <input type="password" data-key="${k.name}" placeholder="${k.set ? esc(k.masked) + "  (set; type to replace)" : "not set"}" autocomplete="off">
+      <button class="btn small" data-savekey="${k.name}">Save</button>
+      <small style="grid-column:2/4">${esc(KEY_HELP[k.name] || "")}</small></div>`).join("");
+}
+$("#keyList").onclick = async e => {
+  const name = e.target.dataset?.savekey; if (!name) return;
+  const input = $(`#keyList [data-key="${name}"]`), value = input.value.trim();
+  if (!value) { toast("Paste the key first.", true); return; }
+  const r = await busy(e.target, () => api("keys", {name, value})); toast(r.message, !r.ok);
+  if (r.ok) { input.value = ""; loadKeys(); if (name === "GOVEE_API_KEY") $("#goveeTest").click(); }
+};
+$("#goveeTest").onclick = async e => {
+  const r = await busy(e.target, () => api("govee/test", {}));
+  $("#goveeOut").textContent = r.message;
+  $("#goveeDevices").innerHTML = r.devices.map(d => `<div><div class="b"><b>${esc(d.name)}</b> <span class="faint">${esc(d.sku)}</span></div>
+    <span class="pill ${d.light ? "done" : "tool"}">${d.light ? "light" : "other"}</span></div>`).join("");
+};
+/* ---------- Group chat ---------- */
+let grFilled = false;
+function renderGroup(r) {
+  $("#grStatus").textContent = r.status || "";
+  $("#waSwitch").checked = !!r.active;
+  $("#navGroup").textContent = r.active ? "● on" : "";
+  const t = $("#waTileState"); t.textContent = r.active ? "Replying in " + (r.chat || "the group") : "Off"; t.classList.toggle("on", !!r.active);
+  $("#grLast").textContent = r.last_result ? `Last reply check ${new Date(r.last_check * 1000).toLocaleTimeString()}: ${r.last_result} · replies sent: ${r.replies}` : "";
+  if (!grFilled) {
+    grFilled = true;
+    if (r.chat) $("#grChat").value = r.chat;
+    if (r.every_sec) $("#grEvery").value = r.every_sec;
+    $("#grAway").checked = r.only_when_away !== false;
+  }
+}
+async function loadGroup() { renderGroup(await api("group")); }
+async function loadApps() { await Promise.all([loadGroup(), loadDiscord(), loadValorant(), loadNetflix()]); }
+$("#appTiles").onclick = e => {
+  const b = e.target.closest("[data-app]"); if (!b) return;
+  $$("#appTiles .apptile").forEach(t => t.classList.toggle("active", t === b));
+  ["whatsapp", "discord", "valorant", "netflix", "telegram"].forEach(a => $("#app-" + a).hidden = b.dataset.app !== a);
+  if (b.dataset.app === "telegram") loadTelegram();
+};
+$("#waSwitch").onchange = async e => {
+  const on = e.target.checked;
+  if (on && !$("#grChat").value.trim()) { e.target.checked = false; $("#grChat").focus(); return toast("Type the group's name first.", true); }
+  e.target.disabled = true;
+  const r = await api("group", on ? {action: "start", chat: $("#grChat").value.trim(), app: "whatsapp", every: +$("#grEvery").value,
+                                     for: +$("#grFor").value, away: $("#grAway").checked} : {action: "stop"});
+  e.target.disabled = false; toast(r.message, !r.ok); renderGroup(r.ok ? r : {...r, active: !on});
+};
+["#grChat", "#grEvery", "#grFor", "#grAway"].forEach(id => $(id).addEventListener("change", async () => {
+  const every = Math.max(10, Math.min(1800, +$("#grEvery").value || 30)); $("#grEvery").value = every;
+  const r = await api("group", {action: "settings", chat: $("#grChat").value.trim(), every, for: +$("#grFor").value || 0,
+                                away: $("#grAway").checked});
+  toast(r.ok ? "Saved - applies right away." : r.message, !r.ok); if (r.ok) renderGroup(r);
+}));
+setInterval(() => { if (page === "apps" && !document.hidden) loadGroup().catch(() => {}); }, 10000);
+/* ---------- Lab ---------- */
+let lab = {};
+$("#labTabs").onclick = e => { const b = e.target.closest("[data-lab]"); if (!b) return;
+  $$("#labTabs .chip").forEach(c => c.classList.toggle("active", c === b));
+  $$("[data-labp]").forEach(p => p.hidden = p.dataset.labp !== b.dataset.lab); };
+async function loadLab() { lab = await api("lab"); renderLab(); }
+function renderLab() {
+  const st = lab.stats || {};
+  $("#stTop").innerHTML = st.commands ? `<b>${st.commands}</b> commands · typical reply <b>${st.median_s}s</b> · slow ones (1 in 10) <b>${st.p90_s}s</b> · would have cost <b>$${st.cost_usd}</b> on a paid key<br>` +
+    Object.entries(st.by_brain || {}).map(([b, v]) => `${esc(b)}: ${v.n} (typically ${v.median_s}s)`).join(" · ") : "No commands yet.";
+  const max = Math.max(1, ...(st.daily || []).map(d => d.gemini));
+  $("#stDays").innerHTML = (st.daily || []).map(d => `<div style="display:flex;gap:10px;align-items:center;margin:3px 0"><span class="faint" style="width:80px">${d.day.slice(5)}</span>
+    <div style="flex:1;background:var(--surface-2);border-radius:4px;height:12px"><div style="width:${100 * d.gemini / max}%;background:var(--accent);height:12px;border-radius:4px"></div></div>
+    <span style="width:220px" class="faint">${d.gemini} requests${Object.keys(d.by_kind || {}).length ? " · " + Object.entries(d.by_kind).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => k + " " + v).join(", ") : ""}</span></div>`).join("");
+  $("#stCap").textContent = lab.background_cap; $("#stLeft").textContent = lab.budget_left ?? "?";
+  const g = st.gpu || {};
+  $("#stRes").innerHTML = st.ram_mb ? `Jarvis: ${st.ram_mb} MB RAM (max ${st.ram_max}), CPU ${st.cpu_avg}% average (max ${st.cpu_max}%)` +
+    (g.name ? `<br>${esc(g.name)}: ${g.vram_used}/${g.vram_total} MB VRAM in use, ${g.util}% busy${g.watts ? ", " + g.watts + " W" : ""}${g.temp ? ", " + g.temp + "°C" : ""}` : "") : "Collecting (one sample a minute)…";
+  const bn = lab.bench || {};
+  $("#bnOut").innerHTML = !bn.total ? '<span class="muted">Not run yet.</span>' :
+    `<p class="muted">${when(bn.t)}: ${bn.total} sentences in ${bn.seconds}s · instant ${bn.counts.instant || 0}, chains ${bn.counts.chain || 0}, web ${bn.counts.web || 0}, to Gemini ${bn.counts.gemini || 0} · <b>${bn.changed.length} changed</b>, ${bn.new} new, ${bn.errors.length} errors</p>` +
+    (bn.changed.length ? '<div class="mlist">' + bn.changed.map(c => `<div><div class="b"><b>“${esc(c.text)}”</b><div class="faint" style="font-size:12px">was: ${esc(c.before)}<br>now: ${esc(c.after)}</div></div></div>`).join("") + "</div>" : "");
+  const pr = Array.isArray(lab.proposals) ? lab.proposals : [];
+  $("#labLearnN").textContent = pr.length ? `(${pr.length})` : "";
+  $("#coList").innerHTML = pr.length ? pr.map(p => `<div><div class="b"><b>“${esc(p.said)}”</b> <span class="faint">${p.verdict}</span>
+      <div class="faint" style="font-size:12px">${esc(p.note)}${p.correction ? " · you said: “" + esc(p.correction) + "”" : ""}</div>
+      ${p.verdict === "fix" ? `<div style="display:flex;gap:6px;margin-top:6px"><input data-cotool="${p.id}" value="${esc(p.tool)}" style="width:180px"><input data-coargs="${p.id}" value='${esc(JSON.stringify(p.args))}'></div>` : ""}</div>
+      <div style="display:flex;gap:6px;flex:none">${p.verdict === "fix" ? `<button class="btn small" data-coyes="${p.id}">Approve</button>` : ""}<button class="btn small" data-cono="${p.id}">Dismiss</button></div></div>`).join("")
+    : '<div class="muted">Nothing waiting for review.</div>';
+  const fx = Array.isArray(lab.fixes) ? lab.fixes : [];
+  $("#fxN").textContent = fx.length ? `(${fx.length})` : "";
+  $("#fxList").innerHTML = fx.length ? fx.map(f => `<div><div class="b"><b>“${esc(f.said)}”</b><div class="faint" style="font-size:12px">${esc(f.tool)}(${esc(JSON.stringify(f.args))})</div></div>
+      <button class="btn small" data-fxdel="${esc(f.said)}">Remove</button></div>`).join("") : '<div class="muted">None yet.</div>';
+  const rs = lab.research || {};
+  $("#rsState").textContent = rs.running ? `Working on “${rs.topic}”: ${rs.stage}…` : "";
+  const reps = Array.isArray(lab.reports) ? lab.reports : [];
+  $("#rsList").innerHTML = reps.length ? reps.map(x => `<div><div class="b"><b>${esc(x.topic)}</b> <span class="faint">${when(x.t)} · ${x.sources} sources</span>
+      <div class="faint" style="font-size:12px">${esc(x.summary)}</div></div><div style="display:flex;gap:6px;flex:none">
+      <button class="btn small" data-rsopen="${x.id}">Open</button><button class="btn small" data-rsdel="${x.id}">Delete</button></div></div>`).join("") : '<div class="muted">No reports yet.</div>';
+  const ws = Array.isArray(lab.watches) ? lab.watches : [];
+  $("#wList").innerHTML = ws.length ? ws.map(w => `<div><div class="b"><b>${esc(w.what)}</b> <span class="faint">every ${w.every_h}h · ${w.notify}</span>
+      <div class="faint" style="font-size:12px">${w.fact ? "Latest: " + esc(w.fact) : "Not checked yet"}${w.history?.length ? " · " + when(w.history[w.history.length - 1].t) : ""}</div></div>
+      <button class="btn small" data-wdel="${w.id}">Stop</button></div>`).join("") : '<div class="muted">Not watching anything.</div>';
+  const ix = lab.index || {};
+  $("#ixSwitch").checked = !!ix.enabled;
+  $("#ixStatus").textContent = !ix.model ? "Installing the local model (nomic-embed-text)…" : !ix.enabled ? "Paused." :
+    `${ix.files || 0} files indexed (${ix.chunks || 0} passages)` + (ix.running ? ", reading new files…" : ix.pending ? `, ${ix.pending} waiting` : ", up to date") + (ix.error ? ". Problem: " + ix.error : "");
+  $("#ixFolders").textContent = ix.folders ? "Folders: " + ix.folders.join(", ") : "";
+  const go = lab.google || {};
+  $("#gStatus").textContent = go.connected ? `Connected${go.account ? " as " + go.account : ""}.` : !go.client_id || !go.secret ? "Not set up: add the Client ID (Settings) and Client secret (API keys) first." : "Ready to connect.";
+  $("#gConnect").hidden = go.connected; $("#gOff").hidden = !go.connected; $("#gTest").hidden = !go.connected;
+  const mc = Array.isArray(lab.mcp) ? lab.mcp : [];
+  $("#mcList").innerHTML = mc.length ? mc.map(m => `<div><div class="b"><b>${esc(m.name)}</b> <span class="faint">${m.type}${m.running ? " · running" : ""} · ask: ${m.confirm}</span>
+      <div class="faint" style="font-size:12px;overflow-wrap:anywhere">${esc(m.target)}${m.tools.length ? "<br>" + m.tools.length + " tools: " + esc(m.tools.slice(0, 10).join(", ")) : ""}</div></div>
+      <div style="display:flex;gap:6px;flex:none"><button class="btn small" data-mctest="${esc(m.name)}">Test</button><button class="btn small" data-mcdel="${esc(m.name)}">Delete</button></div></div>`).join("")
+    : '<div class="muted">No connections yet.</div>';
+}
+const labAct = async (btn, body) => { const r = await busy(btn, () => api("lab", body)); toast(r.message, !r.ok); await loadLab(); return r; };
+$("#bnRun").onclick = e => labAct(e.target, {action: "bench_run"});
+$("#bnAccept").onclick = e => labAct(e.target, {action: "bench_accept"});
+$("#coReview").onclick = e => labAct(e.target, {action: "coach_review"});
+$("#rsGo").onclick = e => { const topic = $("#rsTopic").value.trim(); if (!topic) return; $("#rsTopic").value = ""; labAct(e.target, {action: "research_start", topic}); };
+$("#wAdd").onclick = e => { const what = $("#wTxt").value.trim(); if (!what) return; $("#wTxt").value = ""; labAct(e.target, {action: "watch_add", what, every: +$("#wEvery").value, notify: $("#wNotify").value}); };
+$("#ixSwitch").onchange = e => labAct(e.target, {action: "index_toggle", enabled: e.target.checked});
+$("#gConnect").onclick = e => labAct(e.target, {action: "google_connect"});
+$("#gTest").onclick = e => labAct(e.target, {action: "google_test"});
+$("#gOff").onclick = e => labAct(e.target, {action: "google_disconnect"});
+$("#mcSave").onclick = async e => { const r = await labAct(e.target, {action: "mcp_save", name: $("#mcName").value, target: $("#mcTarget").value, headers: $("#mcHeaders").value, confirm: $("#mcConfirm").value});
+  if (r.ok) $("#mcName").value = $("#mcTarget").value = $("#mcHeaders").value = ""; };
+$("#p-lab").addEventListener("click", e => { const d = e.target.dataset || {};
+  if (d.coyes) labAct(e.target, {action: "coach_approve", id: d.coyes, tool: $(`[data-cotool="${d.coyes}"]`).value, args: $(`[data-coargs="${d.coyes}"]`).value});
+  if (d.cono) labAct(e.target, {action: "coach_reject", id: d.cono});
+  if (d.fxdel) labAct(e.target, {action: "fix_delete", said: d.fxdel});
+  if (d.rsopen) labAct(e.target, {action: "report_open", id: d.rsopen});
+  if (d.rsdel && confirm("Delete this report?")) labAct(e.target, {action: "report_delete", id: d.rsdel});
+  if (d.wdel) labAct(e.target, {action: "watch_delete", id: d.wdel});
+  if (d.mctest) labAct(e.target, {action: "mcp_test", name: d.mctest});
+  if (d.mcdel && confirm(`Delete the ${d.mcdel} connection?`)) labAct(e.target, {action: "mcp_delete", name: d.mcdel}); });
+setInterval(() => { if (page === "lab" && !document.hidden && (lab.research?.running || lab.index?.running)) loadLab().catch(() => {}); }, 5000);
+/* ---------- Telegram ---------- */
+function renderTelegram(t) {
+  $("#tgSwitch").checked = t.enabled; $("#tgSpeak").checked = t.speak;
+  $("#tgTile").textContent = !t.token_set ? "Not set up" : !t.paired ? "Not linked" : t.enabled ? (t.online ? "On" : "Starting…") : "Off";
+  $("#tgStatus").textContent = !t.token_set ? "Add your bot token below to start." : !t.enabled ? "Off: Jarvis isn't reading Telegram."
+    : t.error ? "Problem: " + t.error : t.paired ? `Linked to ${t.chat_name}. ${t.online ? "Listening." : "Connecting…"}` : "Token saved. Now link your chat.";
+  $("#tgLast").textContent = t.last_command ? `Last message: "${t.last_command}" · ${new Date(t.last_t * 1000).toLocaleString()}` : "";
+  $("#tgPairInfo").innerHTML = t.paired ? `Linked to <b>${esc(t.chat_name)}</b>. Unlink to move to another account.`
+    : t.pairing ? `Send this code to your bot within 10 minutes: <b style="font-size:20px;letter-spacing:3px">${esc(t.code)}</b>`
+    : "Get a code, then send it to your bot in Telegram.";
+  $("#tgPair").hidden = t.paired; $("#tgUnpair").hidden = !t.paired;
+}
+async function loadTelegram() { renderTelegram(await api("telegram")); }
+$("#tgSaveToken").onclick = async e => {
+  const value = $("#tgToken").value.trim();
+  if (!/^\d+:[\w-]{30,}$/.test(value)) return toast("That doesn't look like a bot token (numbers:letters).", true);
+  const r = await busy(e.target, () => api("keys", {name: "TELEGRAM_BOT_TOKEN", value})); toast(r.message, !r.ok);
+  if (r.ok) { $("#tgToken").value = ""; loadTelegram(); }
+};
+$("#tgPair").onclick = async e => { const r = await busy(e.target, () => api("telegram", {action: "pair"})); renderTelegram(r); };
+$("#tgUnpair").onclick = async () => { if (confirm("Unlink your Telegram chat?")) { const r = await api("telegram", {action: "unpair"}); toast(r.message, !r.ok); renderTelegram(r); } };
+$("#tgSwitch").onchange = async e => { const r = await api("telegram", {action: "settings", enabled: e.target.checked}); renderTelegram(r); };
+$("#tgSpeak").onchange = async e => { const r = await api("telegram", {action: "settings", speak: e.target.checked}); renderTelegram(r); };
+setInterval(() => { if (page === "apps" && !document.hidden && !$("#app-telegram").hidden) loadTelegram().catch(() => {}); }, 5000);
+/* ---------- Valorant accounts ---------- */
+function renderValorant(list) {
+  $("#vaCount").textContent = list.length ? `(${list.length})` : "";
+  $("#vaTile").textContent = list.length ? `${list.length} account${list.length === 1 ? "" : "s"}` : "No accounts yet";
+  $("#vaList").innerHTML = list.length ? list.map(a => `<div><div class="b"><b>${esc(a.name)}</b>
+      <div class="faint" style="font-size:12px">Login ${esc(a.username)}${a.riot_id ? " · " + esc(a.riot_id) : ""}</div>
+      <div class="faint" style="font-size:12px">Say: "Hey Jarvis, open Valorant on ${esc(a.name)}"</div></div>
+      <div style="display:flex;gap:6px;flex:none"><button class="btn small" data-vaopen="${esc(a.name)}">Open now</button>
+      <button class="btn small" data-vadel="${esc(a.name)}">Delete</button></div></div>`).join("")
+    : '<div class="muted">No accounts saved yet.</div>';
+}
+async function loadValorant() { const r = await api("valorant"); renderValorant(r.accounts || []); }
+$("#vaSave").onclick = async e => {
+  const body = {action: "save", name: $("#vaName").value.trim(), username: $("#vaUser").value.trim(), password: $("#vaPass").value};
+  if (!body.name) return toast("Type the name you'll say.", true);
+  const r = await busy(e.target, () => api("valorant", body)); toast(r.message, !r.ok);
+  if (r.ok) { $("#vaName").value = $("#vaUser").value = $("#vaPass").value = ""; renderValorant(r.accounts); }
+};
+$("#vaList").onclick = async e => {
+  const o = e.target.dataset?.vaopen, d = e.target.dataset?.vadel;
+  if (o) { const r = await busy(e.target, () => api("valorant", {action: "open", name: o})); toast(r.message, !r.ok); loadValorant(); }
+  if (d && confirm(`Delete the saved account "${d}"?`)) { const r = await api("valorant", {action: "delete", name: d}); toast(r.message, !r.ok); if (r.ok) renderValorant(r.accounts); }
+};
+/* ---------- Netflix profiles ---------- */
+function renderNetflix(list) {
+  $("#nfCount").textContent = list.length ? `(${list.length})` : "";
+  $("#nfTile").textContent = list.length ? `${list.length} profile${list.length === 1 ? "" : "s"}` : "No profile yet";
+  $("#nfList").innerHTML = list.length ? list.map(a => `<div><div class="b"><b>${esc(a.name)}</b>${a.default ? ' <span class="faint">· mine</span>' : ""}
+      <div class="faint" style="font-size:12px">${a.has_pin ? "PIN saved" : "No PIN"}</div>
+      <div class="faint" style="font-size:12px">Say: "Hey Jarvis, open Netflix${a.default ? "" : " on " + esc(a.name)}"</div></div>
+      <div style="display:flex;gap:6px;flex:none"><button class="btn small" data-nfopen="${esc(a.name)}">Open now</button>
+      <button class="btn small" data-nfdel="${esc(a.name)}">Delete</button></div></div>`).join("")
+    : '<div class="muted">No profiles saved yet.</div>';
+}
+async function loadNetflix() { const r = await api("netflix"); renderNetflix(r.profiles || []); }
+$("#nfSave").onclick = async e => {
+  const body = {action: "save", name: $("#nfName").value.trim(), pin: $("#nfPin").value.trim(), default: $("#nfDefault").checked};
+  if (!body.name) return toast("Type the profile name.", true);
+  if (body.pin && !/^\d{4}$/.test(body.pin)) return toast("A Netflix PIN is 4 digits.", true);
+  const r = await busy(e.target, () => api("netflix", body)); toast(r.message, !r.ok);
+  if (r.ok) { $("#nfName").value = $("#nfPin").value = ""; $("#nfDefault").checked = false; renderNetflix(r.profiles); }
+};
+$("#nfList").onclick = async e => {
+  const o = e.target.dataset?.nfopen, d = e.target.dataset?.nfdel;
+  if (o) { const r = await busy(e.target, () => api("netflix", {action: "open", name: o})); toast(r.message, !r.ok); }
+  if (d && confirm(`Delete the saved profile "${d}"?`)) { const r = await api("netflix", {action: "delete", name: d}); toast(r.message, !r.ok); if (r.ok) renderNetflix(r.profiles); }
+};
+/* ---------- Discord VCs ---------- */
+const maskId = id => id.length > 8 ? id.slice(0, 4) + "…" + id.slice(-4) : id;
+function renderVcs(list) {
+  $("#vcCount").textContent = list.length ? `(${list.length})` : ""; $("#dcVcN").textContent = list.length ? `(${list.length})` : "";
+  $("#vcList").innerHTML = list.length ? list.map(c => `<div><div class="b"><b>${esc(c.name)}</b>
+      <div class="faint" style="font-family:var(--mono);font-size:12px">server ${esc(maskId(c.server_id))} · channel ${esc(maskId(c.channel_id))}</div>
+      <div class="faint" style="font-size:12px">Say: "Hey Jarvis, join ${esc(c.name)}"</div></div>
+      <div style="display:flex;gap:6px;flex:none"><button class="btn small" data-vctest="${esc(c.name)}">Test join</button>
+      <button class="btn small" data-vcdel="${esc(c.name)}">Delete</button></div></div>`).join("")
+    : '<div class="muted">No channels saved yet.</div>';
+}
+function renderFriends(list) {
+  $("#frCount").textContent = list.length ? `(${list.length})` : ""; $("#dcFrN").textContent = list.length ? `(${list.length})` : "";
+  $("#frList").innerHTML = list.length ? list.map(c => `<div><div class="b"><b>${esc(c.username)}</b>
+      <div class="faint" style="font-size:12px">You say: "${esc(c.nickname)}"</div></div>
+      <div style="display:flex;gap:6px;flex:none"><button class="btn small" data-frdel="${esc(c.nickname)}">Delete</button></div></div>`).join("")
+    : '<div class="muted">No friends saved yet.</div>';
+}
+async function loadDiscord() {
+  const r = await api("discord"); renderVcs(r.channels || []); renderFriends(r.contacts || []);
+  $("#navVc").textContent = ((r.channels || []).length + (r.contacts || []).length) || "";
+}
+$("#dcTabs").onclick = e => {
+  const b = e.target.closest("[data-dc]"); if (!b) return;
+  $$("#dcTabs .chip").forEach(c => c.classList.toggle("active", c === b));
+  $("#dc-vcs").hidden = b.dataset.dc !== "vcs"; $("#dc-friends").hidden = b.dataset.dc !== "friends";
+};
+$("#frAdd").onclick = async e => {
+  const body = {action: "add_contact", nickname: $("#frNick").value.trim(), username: $("#frUser").value.trim()};
+  if (!body.nickname || !body.username) return toast("Fill in what you'll say and their Discord username.", true);
+  const r = await busy(e.target, () => api("discord", body)); toast(r.message, !r.ok);
+  if (r.ok) { $("#frNick").value = $("#frUser").value = ""; renderFriends(r.contacts); }
+};
+$("#frList").onclick = async e => {
+  const d = e.target.dataset?.frdel;
+  if (d && confirm(`Delete the saved friend "${d}"?`)) { const r = await api("discord", {action: "delete_contact", nickname: d}); toast(r.message, !r.ok); if (r.ok) renderFriends(r.contacts); }
+};
+$("#vcAdd").onclick = async e => {
+  const body = {action: "add", name: $("#vcName").value.trim(), server_id: $("#vcServer").value.replace(/\s/g, ""),
+                channel_id: $("#vcChannel").value.replace(/\s/g, "")};
+  if (!body.name || !/^\d{15,22}$/.test(body.server_id) || !/^\d{15,22}$/.test(body.channel_id))
+    return toast("Fill in a nickname, and paste both IDs (long numbers from Discord).", true);
+  const r = await busy(e.target, () => api("discord", body)); toast(r.message, !r.ok);
+  if (r.ok) { $("#vcName").value = $("#vcServer").value = $("#vcChannel").value = ""; renderVcs(r.channels); }
+};
+$("#vcList").onclick = async e => {
+  const t = e.target.dataset?.vctest, d = e.target.dataset?.vcdel;
+  if (t) { const r = await busy(e.target, () => api("discord", {action: "test", name: t})); toast(r.message, !r.ok); }
+  if (d && confirm(`Delete the saved channel "${d}"?`)) { const r = await api("discord", {action: "delete", name: d}); toast(r.message, !r.ok); if (r.ok) renderVcs(r.channels); }
+};
+async function loadSettings() {
+  loadKeys();
+  setData = await api("settings");
+  $("#autostart").checked = setData.autostart;
+  if (setData.values.PERSONALITY && setData.values.PERSONALITY !== persona) applyPersona(setData.values.PERSONALITY);
+  $("#setForm").innerHTML = FIELDS.map(([k, label, type, help, opts]) => {
+    const v = setData.values[k];
+    let input;
+    if (type === "select-mic") opts = [["", "Windows default"], ...(setData.mics || []).map(m => [m, m])];
+    if (opts) input = `<select name="${k}">${[...opts, ...(opts.some(([o]) => o === v) ? [] : [[v, v]])].map(([o, l]) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+    else
+    if (type === "select") input = `<select name="${k}">${[...new Set([v, ...VOICES])].map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+    else if (type === "select-gpu") input = `<select name="${k}">${GPU.map(([o, l]) => `<option value="${o}" ${o === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+    else input = `<input name="${k}" type="${type}" step="any" value="${esc(v)}">`;
+    return `<label>${label}</label>${input}${help ? `<small>${esc(help)}</small>` : ""}`;
+  }).join("") + `<label>Spotify</label><div class="btns"><span class="muted" id="spState">${setData.spotify ? "Connected" : "Not connected"}</span>
+    <button class="btn" id="spConnect">${setData.spotify ? "Reconnect" : "Connect"}</button>${setData.spotify ? `<button class="btn" id="spDisconnect">Disconnect</button>` : ""}</div>`;
+  $("#spConnect").onclick = async e => { const r = await busy(e.target, () => api("spotify", {action: "connect"})); toast(r.message, !r.ok); };
+  if ($("#spDisconnect")) $("#spDisconnect").onclick = async () => { const r = await api("spotify", {action: "disconnect"}); toast(r.message, !r.ok); loadSettings(); };
+}
+$("#setSave").onclick = async e => {
+  const values = {}; $$("#setForm [name]").forEach(i => values[i.name] = i.type === "number" ? Number(i.value) : i.value);
+  const r = await busy(e.target, () => api("settings", {values})); toast(r.message, !r.ok); if (r.detail) showResult(r); loadSettings();
+};
+$("#setReset").onclick = async e => { if (!confirm("Reset these settings to their defaults?")) return;
+  const r = await busy(e.target, () => api("settings", {values: setData.defaults})); toast(r.message, !r.ok); loadSettings(); };
+$("#autostart").onchange = async e => { const r = await api("autostart", {enabled: e.target.checked}); e.target.checked = r.enabled;
+  toast(r.enabled ? "Jarvis will start in the tray when you log in." : "Autostart turned off."); };
+$("#quitBtn").onclick = async () => { if (!confirm("Stop Jarvis completely?")) return; await api("quit", {});
+  document.body.innerHTML = '<p style="padding:40px;font-size:18px">Jarvis is stopped. You can close this window.</p>'; };
+
+/* ---------- logs ---------- */
+let logWhich = "jarvis";
+$$("[data-log]").forEach(c => c.onclick = () => { logWhich = c.dataset.log; $$("[data-log]").forEach(x => x.classList.toggle("active", x === c)); loadLogs(true); });
+async function loadLogs(scroll) {
+  const box = $("#logBox"), atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  const {text} = await api(`logs?which=${logWhich}&lines=500`);
+  box.innerHTML = esc(text || "(empty)").split("\n").map(l => /Traceback|Error|FAILED|failed|Exception/.test(l) ? `<span class="e">${l}</span>`
+    : /\[wake\]|online|\[tool\]/.test(l) ? `<span class="k">${l}</span>` : /warn|fallback|paused/i.test(l) ? `<span class="w">${l}</span>` : l).join("\n");
+  if (scroll || atBottom) box.scrollTop = box.scrollHeight;
+}
+$("#logCopy").onclick = () => { navigator.clipboard.writeText($("#logBox").innerText); toast("Copied."); };
+
+/* ---------- HUD ---------- */
+let H = {}, hudBusy = false, pulseAt = -1e9;
+const HSTATE = {idle: "Idle", listening: "Listening", thinking: "Thinking", speaking: "Speaking", auditing: "Auditing myself", off: "Offline"};
+const gb = n => n.toFixed(1) + " GB";
+async function loadHud() {
+  if (hudBusy) return; hudBusy = true;
+  try {
+    const n = await api("hud");
+    if (performance.now() - pulseAt < 1500) { n.state = H.state; n.text = H.text; }  // hudPulse has the newer caption
+    H = n;
+  } catch (e) {
+    H = {...H, state: "off", lost: true};  // keep the old numbers: a switch in progress must not stop because he is restarting
+  } finally { hudBusy = false; }
+  if (page !== "hud" || (H.game && frozen)) return;
+  $("#hudState").textContent = H.lost ? "Background service can't be reached" : (H.game ? "Game mode, display paused" : HSTATE[H.state] || H.state)
+    + (H.state === "auditing" && H.audit.stage ? ": " + H.audit.stage : "");
+  hudCaption();
+  if (H.lost) return;
+  const s = H.system, rows = a => a.map(([k, v, c]) => `<span>${k}</span><b${c ? ` class="${c}"` : ""}>${v}</b>`).join("");
+  const bar = n => `<div class="hbar"><i style="width:${Math.min(100, n || 0)}%"></i></div>`;
+  $("#hudSys").innerHTML = `<span>CPU</span><b>${s.cpu_pct == null ? "…" : s.cpu_pct.toFixed(0) + "%"}</b>${bar(s.cpu_pct)}<span>RAM</span><b>${gb(s.ram_used_gb)} of ${gb(s.ram_total_gb)}</b>${bar(s.ram_pct)}`
+    + rows([["Jarvis", H.jarvis ? `${(H.jarvis.cpu_pct ?? 0).toFixed(1)}%, ${H.jarvis.ram_mb} MB` : "off"],
+            ["Battery", H.battery.percent == null ? "none" : H.battery.percent + "%" + (H.battery.plugged ? ", plugged in" : "")]]);
+  $("#hudSafe").innerHTML = rows([["Write Scope", `<code>${H.outside ? "C:\\Jarvis + your folders" : "C:\\Jarvis ONLY"}</code>`, H.outside ? "warn" : "ok"],
+    ["Approval Gate", "<code>LOCKED</code>", "ok"], ["Kill switch", H.enabled ? "ready" : "PAUSED", H.enabled ? "" : "warn"]]);
+  const a = H.audit;
+  $("#hudAudit").innerHTML = rows([["Last audit", a.finished_ts ? when(a.finished_ts) : "never"], ["Result", a.running ? "running" : ({ok: "complete"}[a.status] || a.status || "none yet")],
+    ["Next", H.enabled ? when(H.next_ts) : "paused"], ["Drafts blocked", a.blocked]]);
+  $("#hudToday").innerHTML = rows([["Commands", H.commands_today], ["AI requests", H.gemini_today], ["Awake for", H.online ? fmtUp(H.uptime_s) : "–"]]);
+  $("#hudRec").innerHTML = H.recent.map(r => `<div>${esc(r.heard)}<small>${esc(when(r.ts))}, ${r.outcome === "done" ? "done in " + (r.ms / 1000).toFixed(1) + " s" : esc((OUT[r.outcome] || r.outcome).toLowerCase())}</small></div>`).join("") || "<div>Nothing yet.</div>";
+  $("#hudPend").textContent = H.pending; $("#hudWeak").textContent = a.finished_ts ? a.weaknesses : "–"; $("#hudAdv").textContent = a.finished_ts ? a.advisories : "–";
+  $("#hudFoot").textContent = H.pending ? "Your approval is required before anything changes. Open the queue" : "Nothing is waiting for you. Open Self-Review";
+  drawWave(); drawRadar();
+  if (!hudFitted) fitHud();
+}
+const BLUE = "#9be4ff", RED = "#ff7566", GREY = "#8b94a3", VEIN = "#ff5646";  // BLUE and RED match --h in the CSS
+function hudColour() { return ULT ? RED : BLUE; }
+function rgba(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${n >> 8 & 255},${n & 255},${a})`; }
+const HF = "Bahnschrift, 'Segoe UI', sans-serif";
+/* His last replies as a mirrored waveform: the taller the bar, the longer it took. */
+function drawWave() {
+  const c = $("#hudWave"), g = c.getContext("2d"), col = hudColour(), v = H.replies || []; g.clearRect(0, 0, 500, 124);
+  if (!v.length) { $("#hudWaveNote").textContent = "No replies yet."; return; }
+  const top = Math.log(1 + Math.max(...v)), w = 500 / 44;
+  g.fillStyle = rgba(col, .3); g.fillRect(0, 61, 500, 2);
+  v.forEach((ms, i) => { const h = 4 + 112 * Math.pow(Math.log(1 + ms) / top, 3); g.fillStyle = rgba(col, .45 + .55 * (i + 1) / v.length); g.fillRect((44 - v.length + i) * w + 2, 62 - h / 2, w - 5, h); });
+  const o = [...v].sort((a, b) => a - b), sec = ms => (ms / 1000).toFixed(1) + " s";
+  $("#hudWaveNote").textContent = `Usually ${sec(o[o.length >> 1])}, slowest ${sec(o[o.length - 1])}`;
+}
+/* A 24-hour dial: every dot is something you said. Recent days sit further out; the wedge is the hour up to now. */
+function drawRadar() {
+  const g = $("#hudRadar").getContext("2d"), col = hudColour(), TAU = 6.2832, at = h => h / 24 * TAU - TAU / 4; g.clearRect(0, 0, 392, 392);
+  g.save(); g.translate(196, 196); g.lineWidth = 2;
+  [56, 103, 150].forEach((r, i) => { g.strokeStyle = rgba(col, i === 2 ? .75 : .22); g.beginPath(); g.arc(0, 0, r, 0, TAU); g.stroke(); });
+  for (let i = 0; i < 24; i++) { const a = at(i), b = i % 6 ? 157 : 163; g.strokeStyle = rgba(col, i % 6 ? .35 : .9); g.beginPath(); g.moveTo(150 * Math.cos(a), 150 * Math.sin(a)); g.lineTo(b * Math.cos(a), b * Math.sin(a)); g.stroke(); }
+  g.strokeStyle = rgba(col, .16); g.beginPath(); g.moveTo(-150, 0); g.lineTo(150, 0); g.moveTo(0, -150); g.lineTo(0, 150); g.stroke();
+  const d = new Date(), n = at(d.getHours() + d.getMinutes() / 60); g.fillStyle = rgba(col, .3); g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 150, n - TAU / 24, n); g.fill();
+  g.strokeStyle = col; g.beginPath(); g.moveTo(0, 0); g.lineTo(150 * Math.cos(n), 150 * Math.sin(n)); g.stroke();
+  for (const [h, ago] of H.calls || []) { const a = at(h), r = 142 - ago * 8; g.fillStyle = rgba(col, .95 - ago * .045); g.beginPath(); g.arc(r * Math.cos(a), r * Math.sin(a), 4, 0, TAU); g.fill(); }
+  g.fillStyle = rgba(col, .85); g.font = "600 25px " + HF; g.textAlign = "center"; g.textBaseline = "middle";
+  [["00", 0, -180], ["06", 180, 0], ["12", 0, 182], ["18", -180, 0]].forEach(x => g.fillText(...x)); g.restore();
+}
+/* The app window draws on the laptop's low-power graphics chip (app.py), so this can run smoothly: 60 frames a second while
+   changing character, 40 while he listens or talks, 25 when idle, none at all in games. Without one (HW false) it falls back to slow timers. */
+const HW = (() => { try { const g = document.createElement("canvas").getContext("webgl", {failIfMajorPerformanceCaveat: true, powerPreference: "low-power"});
+  g?.getExtension("WEBGL_lose_context")?.loseContext(); return !!g; } catch (e) { return false; } })();
+/* The ring, in a 640-unit square. The soft glow is painted once per colour and reused. */
+const glows = {};
+function glowFor(col) {
+  if (glows[col]) return glows[col];
+  const c = document.createElement("canvas"); c.width = c.height = 640; const g = c.getContext("2d");
+  let r = g.createRadialGradient(320, 320, 100, 320, 320, 270);
+  r.addColorStop(0, rgba(col, .05)); r.addColorStop(.34, rgba(col, .14)); r.addColorStop(.5, rgba(col, .55)); r.addColorStop(.64, rgba(col, .15)); r.addColorStop(1, rgba(col, 0));
+  g.fillStyle = r; g.fillRect(0, 0, 640, 640);
+  const core = document.createElement("canvas"); core.width = core.height = 280; const k = core.getContext("2d");
+  r = k.createRadialGradient(140, 140, 0, 140, 140, 140);
+  r.addColorStop(0, "#fff"); r.addColorStop(.15, rgba(col, .95)); r.addColorStop(.42, rgba(col, .3)); r.addColorStop(1, rgba(col, 0)); k.fillStyle = r; k.fillRect(0, 0, 280, 280);
+  return glows[col] = {ring: c, core};
+}
+const ringNow = {r: 185, core: .7, power: 1, cpu: 0, ram: 0, turn: 0, speed: .12, t: 0};
+/* ---- changing character. Both ways the strings are cut and everything fades to grey. Then Ultron's veins creep out of the dead core and
+   spread over the whole HUD, or Jarvis just switches back on in blue. Timed from the moment the sound starts (f.t), not from when we hear of it. ---- */
+let tk = null, linkCut = 0, fxDone = 0;
+const clamp01 = x => Math.max(0, Math.min(1, x)), smooth = x => { x = clamp01(x); return x * x * (3 - 2 * x); };
+function fxStep(f) {
+  if (!f || f.t === fxDone || calm.matches || page !== "hud" || H.game) return;
+  if (!tk && (f.to === "ultron") === ULT) return;
+  const now = performance.now(), at = now - Math.max(0, Math.min(2500, Date.now() - f.t * 1000)), box = $("#p-hud");
+  if (f.phase === "failed") { fxDone = f.t; if (tk) endTakeover(false); return; }
+  if (!tk) {
+    if (f.phase === "dark") return;
+    tk = {to: f.to, stage: "sever", at, born: now}; box.classList.add("dying", "woke");
+  }
+  if (f.phase === "dark" && tk.stage === "sever") { tk.stage = "dark"; tk.at = at;
+    if (tk.to === "ultron") setTimeout(() => { if (tk?.stage === "dark") growVeins(); }, 500); }  // the heavy part, while nothing moves
+  if (f.phase === "boot" && tk.stage !== "flood") {
+    tk.stage = "flood"; tk.at = at; fxDone = f.t;
+    if (tk.to === "ultron") { const b = box.getBoundingClientRect(); if (!tk.segs || tk.W !== b.width || tk.Hh !== b.height) growVeins(); }
+    else { linkCut = 9; serverPersona = S.persona; applyPersona(S.persona && S.persona !== "ultron" ? S.persona : "sarcastic"); box.classList.add("waking"); tk.panels = hudPanels(); tk.p = 0; }
+  }
+}
+function hudPanels() {  // every readout with its distance from the ring, nearest first
+  const box = $("#p-hud").getBoundingClientRect(), q = $("#hudRing").getBoundingClientRect(), x0 = q.left + q.width / 2, y0 = q.top + q.height / 2;
+  return [...$$("#p-hud .hudcol>div"), ...$$("#p-hud .hudmid>:not(canvas)"), ...$$("#p-hud .corner")].map(e => { const p = e.getBoundingClientRect();
+    return [e, Math.hypot(p.left + p.width / 2 - x0, p.top + p.height / 2 - y0)]; }).sort((a, b) => a[1] - b[1]);
+}
+function growVeins() {
+  const box = $("#p-hud").getBoundingClientRect(), q = $("#hudRing").getBoundingClientRect(), W = box.width, Hh = box.height;
+  const x0 = q.left - box.left + q.width / 2, y0 = q.top - box.top + q.height / 2, R = q.width / 2, segs = [], todo = [];
+  for (let i = 0; i < 44; i++) { const a = (i + Math.random() * .8) / 44 * 6.2832; todo.push({x: x0 + R * .56 * Math.cos(a), y: y0 + R * .56 * Math.sin(a), a, w: 2 + Math.random() * 2.4, d: R * .4}); }
+  while (todo.length && segs.length < 5200) {
+    const v = todo.pop();
+    while (v.w > .45 && v.x > -30 && v.y > -30 && v.x < W + 30 && v.y < Hh + 30 && segs.length < 5200) {
+      const out = Math.atan2(v.y - y0, v.x - x0); let turn = out - v.a; turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+      v.a += turn * .16 + (Math.random() - .5) * .85; const n = 10 + Math.random() * 10, x = v.x + n * Math.cos(v.a), y = v.y + n * Math.sin(v.a);
+      segs.push([v.x, v.y, x, y, v.w, v.d]); v.x = x; v.y = y; v.d += n; v.w *= .992;
+      if (Math.random() < .055) todo.push({x, y, a: v.a + (Math.random() < .5 ? -1 : 1) * (.5 + Math.random() * .6), w: v.w * .62, d: v.d});
+    }
+  }
+  segs.sort((a, b) => a[5] - b[5]);
+  for (const [id, k] of [["#hudFlesh", .5], ["#hudVeins", 1]]) { const c = $(id); c.width = W * k; c.height = Hh * k; c.style.opacity = 1; }
+  const b = document.createElement("canvas"); b.width = b.height = 128; const g = b.getContext("2d"), r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  r.addColorStop(0, "rgba(96,16,20,.6)"); r.addColorStop(.55, "rgba(64,12,18,.36)"); r.addColorStop(1, "rgba(40,8,14,0)"); g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+  const far = Math.max(...[[0, 0], [W, 0], [0, Hh], [W, Hh]].map(([x, y]) => Math.hypot(x - x0, y - y0)));
+  Object.assign(tk, {segs, i: 0, blob: b, reach: far * 1.32, panels: hudPanels(), p: 0, W, Hh}); heartVeins();
+}
+/* Ultron's core: no reactor, but a knot of veins reaching for the ring. Drawn once; `ends` are the angles where they touch it. */
+let heart = null;
+function heartVeins() {
+  if (heart) return heart;
+  const c = document.createElement("canvas"); c.width = c.height = 800; const g = c.getContext("2d"), lines = [], todo = [], ends = [];
+  g.setTransform(2, 0, 0, 2, 400, 400); g.lineCap = g.lineJoin = "round";
+  for (let i = 0; i < 13; i++) { const a = (i + Math.random() * .6) / 13 * 6.2832; todo.push({x: 5 * Math.cos(a), y: 5 * Math.sin(a), a, w: 3 + Math.random() * 1.6}); }
+  while (todo.length && lines.length < 130) {
+    const v = todo.shift(), pts = [[v.x, v.y, v.w]];
+    while (v.w > .5) {
+      const r = Math.hypot(v.x, v.y); if (r > 186) { ends.push(Math.atan2(v.y, v.x)); break; }
+      const out = Math.atan2(v.y, v.x); let turn = out - v.a; turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+      v.a += turn * .2 + (Math.random() - .5) * .95; const n = 5 + Math.random() * 5; v.x += n * Math.cos(v.a); v.y += n * Math.sin(v.a); v.w *= .972; pts.push([v.x, v.y, v.w]);
+      if (r > 14 && Math.random() < .13) todo.push({x: v.x, y: v.y, a: v.a + (Math.random() < .5 ? -1 : 1) * (.55 + Math.random() * .6), w: v.w * .7});
+    }
+    lines.push(pts);
+  }
+  for (const [wide, col] of [[7, "rgba(255,70,50,.05)"], [3, "rgba(255,80,60,.15)"], [1, VEIN], [.34, "rgba(255,214,206,.9)"]]) {
+    g.strokeStyle = col;
+    for (const pts of lines) for (let i = 1; i < pts.length; i++) { if (wide < 1 && pts[i][2] < 1.5) break; g.lineWidth = pts[i][2] * wide; g.beginPath(); g.moveTo(pts[i - 1][0], pts[i - 1][1]); g.lineTo(pts[i][0], pts[i][1]); g.stroke(); }
+  }
+  return heart = {c, ends};
+}
+/* The same veins while they are still growing: each direction has got a different distance, and the tips fade out. */
+function veinsUpTo(k) {
+  const h = heartVeins(), c = h.part ||= Object.assign(document.createElement("canvas"), {width: 800, height: 800}), g = c.getContext("2d");
+  g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, 800, 800); g.fillStyle = "#fff"; g.beginPath();
+  for (let i = 0; i <= 72; i++) { const a = i / 72 * 6.2832, r = 400 * k * (.86 + .34 * Math.sin(a * 5 + 1) * Math.sin(a * 3) + .2 * Math.sin(a * 8)) * (1 + .5 * k * k); g[i ? "lineTo" : "moveTo"](400 + r * Math.cos(a), 400 + r * Math.sin(a)); }
+  g.filter = "blur(16px)"; g.fill(); g.filter = "none"; g.globalCompositeOperation = "source-in"; g.drawImage(h.c, 0, 0); return c;
+}
+const BOOT_BEATS = [.05, .33, 1.35, 1.62, 2.4, 2.64, 3.15, 3.36, 4];  // the heartbeat in his boot sound (persona_switch._ominous)
+function heartbeat(s) {  // 0..1, lub-dub
+  if (tk?.stage === "flood") { const e = (performance.now() - tk.at) / 1000; let v = 0; for (const b of BOOT_BEATS) if (e >= b) v = Math.exp(-(e - b) * 7); return v; }
+  const p = s % 1.5; return Math.exp(-p * 7) + (p > .28 ? .7 * Math.exp(-(p - .28) * 7) : 0);
+}
+/* One frame of the change: steers the ring (aim = radius, core, power, speed) and says how it should look: colour a -> b by k, heart = how far the veins reach. */
+function fxFrame(t, aim, s) {
+  const e = Math.max(0, (t - tk.at) / 1000), ultron = tk.to === "ultron";
+  if (t - tk.born > 70000) { endTakeover(false); return null; }
+  if (tk.stage === "sever") {
+    const n = Math.min(5, Math.floor(e / .36) + 1), k = smooth(e / 1.7); if (n !== linkCut) { linkCut = n; paintBack(); }
+    aim.splice(0, 4, 185 - 12 * k, .7 * (1 - .95 * k), Math.max(.3, 1 - k) * (k < 1 ? .8 + .2 * Math.sin(s * 23) : 1), .12 * (1 - k));
+    return {a: ultron ? BLUE : RED, b: GREY, k, heart: ultron ? 0 : 1 - smooth(e / 1.3)};
+  }
+  if (tk.stage === "dark") { aim.splice(0, 4, 173, ultron ? .3 : .02, .3, 0); return {a: GREY, b: GREY, k: 0, heart: ultron ? .42 * (1 - Math.exp(-e / 2.4)) : 0}; }
+  if (!ultron) {  // Jarvis: the power simply comes back, in blue
+    const n = Math.max(0, 5 - Math.max(0, Math.floor((e - .5) / .26))); if (n !== linkCut) { linkCut = n; paintBack(); }
+    for (; tk.p < tk.panels.length && e > .3 + tk.p * .085; tk.p++) tk.panels[tk.p][0].classList.add("lit");
+    const k = smooth((e - .15) / 1.1); aim.splice(0, 4, 173 + 14 * k, .9 * k, e < .55 ? .55 + .4 * Math.sin(s * 37) : 1, 2.2 * (1 - smooth((e - 1.2) / 1.3)) * k + .12);
+    if (e > 2.5) endTakeover(true);
+    return {a: GREY, b: BLUE, k, heart: 0};
+  }
+  if (!tk.segs) growVeins();
+  const front = tk.reach * Math.pow(Math.min(1, e / 3.8), 1.5), f = $("#hudFlesh").getContext("2d"), v = $("#hudVeins").getContext("2d"); v.lineCap = "round"; v.strokeStyle = VEIN;
+  for (; tk.i < tk.segs.length && tk.segs[tk.i][5] <= front; tk.i++) {
+    const [x1, y1, x2, y2, w] = tk.segs[tk.i];
+    if (tk.i % 3 === 0) { const z = 78 + w * 14; f.drawImage(tk.blob, x2 / 2 - z / 2, y2 / 2 - z / 2, z, z); }
+    v.globalAlpha = .28 + .14 * w; v.lineWidth = w; v.beginPath(); v.moveTo(x1, y1); v.lineTo(x2, y2); v.stroke();
+  }
+  for (; tk.p < tk.panels.length && tk.panels[tk.p][1] * 1.12 <= front; tk.p++) tk.panels[tk.p][0].classList.add("inf");
+  aim.splice(0, 4, 185 + 5 * heartbeat(s), .8, 1, 1.6);
+  const look = {a: GREY, b: RED, k: smooth((e - .9) / 1.1), heart: .42 + .58 * smooth(e / .8), bite: smooth((e - .45) / 1.3)};
+  if (e >= 4.02) endTakeover(true);  // with the blow in the sound
+  return look;
+}
+function endTakeover(won) {
+  const ultron = tk.to === "ultron"; tk = null; linkCut = 0; $("#p-hud").classList.remove("dying", "waking"); $$("#p-hud .inf,#p-hud .lit").forEach(x => x.classList.remove("inf", "lit"));
+  if (won && ultron) { serverPersona = S.persona; applyPersona("ultron"); ringNow.r = 200; ringNow.core = 1.3; } else fitHud();
+  for (const k in glows) if (k !== BLUE && k !== RED) delete glows[k];
+  ["#hudFlesh", "#hudVeins"].forEach(id => { const c = $(id); c.style.opacity = 0; setTimeout(() => { if (!tk) c.width = c.height = 1; }, 1400); });
+}
+function drawRing(t) {
+  const c = $("#hudRing"), g = c.getContext("2d"), st = H.state || "off";
+  const s = t / 1000, beat = Math.sin(s * 1.3), N = ringNow, dt = calm.matches ? 9 : Math.min(.2, Math.max(0, s - N.t)); N.t = s;
+  const aim = [...({idle: [185, .62 + .06 * beat, .85, .12], listening: [172 + 6 * Math.sin(s * 5), .8, 1, .4], thinking: [178, .7 + .12 * Math.sin(s * 4), 1, 1.5],
+               speaking: [187, .85 + .15 * Math.sin(s * 9), 1, .6], auditing: [182, .6 + .08 * Math.sin(s * 2), 1, .5], off: [176, .22, .25, 0]}[st] || [185, .6, .8, .12])];
+  const look = tk && fxFrame(t, aim, s) || {a: hudColour(), b: GREY, k: 0, heart: ULT ? 1 : 0};
+  const to = (n, v, rate) => { N[n] += (v - N[n]) * (1 - Math.exp(-dt * rate)); };  // the same speed at any frame rate
+  to("r", aim[0], 7); to("core", aim[1], 8); to("power", aim[2], 9); to("speed", aim[3], 2.5); N.turn += N.speed * (calm.matches ? 0 : dt);
+  to("cpu", H.system?.cpu_pct || 0, 2.5); to("ram", H.system?.ram_pct || 0, 2.5);
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); g.setTransform(c.width / 640, 0, 0, c.width / 640, c.width / 2, c.width / 2);
+  paintRing(g, look, tk ? (tk.stage === "flood" && st === "speaking" ? st : "idle") : st, s);
+}
+function mix(a, b, k) {
+  if (k <= 0) return a; if (k >= 1) return b; const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
+  return "#" + [16, 8, 0].map(i => Math.round((x >> i & 255) * (1 - k) + (y >> i & 255) * k).toString(16).padStart(2, "0")).join("");
+}
+function paintRing(g, look, st, s) {
+  const N = ringNow, TAU = 6.2832, col = mix(look.a, look.b, look.k), hv = look.heart, thump = hv > 0 ? heartbeat(s) : 0;
+  const R = N.r, P = N.power, arc = (r, a, b) => { g.beginPath(); g.arc(0, 0, r, a, b); g.stroke(); }, spoke = (a, r1, r2) => { g.beginPath(); g.moveTo(r1 * Math.cos(a), r1 * Math.sin(a)); g.lineTo(r2 * Math.cos(a), r2 * Math.sin(a)); g.stroke(); };
+  const z = R / 185 * 640, soft = (c, what, size, a) => { if (a > .01) { g.globalAlpha = Math.min(1, a); g.drawImage(glowFor(c)[what], -size / 2, -size / 2, size, size); } };
+  soft(look.a, "ring", z, P * (1 - look.k)); soft(look.b, "ring", z, P * look.k);
+  const red = Math.min(1, hv * 3), k = 350 * N.core; soft(look.a, "core", k, (P + .1) * (1 - look.k) * (1 - red)); soft(look.b, "core", k, (P + .1) * look.k * (1 - red));
+  if (red) {  // Ultron: the veins, revealed outwards from the centre, beating
+    const size = 400 * R / 187 * (1 + .02 * thump); soft(RED, "core", 70 + 60 * N.core + 60 * thump, red * (.55 + .45 * thump));
+    g.save(); if (hv >= 1) { g.beginPath(); g.arc(0, 0, R - 3, 0, TAU); g.clip(); } g.globalAlpha = Math.min(1, .62 + .38 * thump + (st === "speaking" ? .2 * Math.sin(s * 9) : 0));
+    g.drawImage(hv >= 1 ? heartVeins().c : veinsUpTo(hv), -size / 2, -size / 2, size, size); g.restore();
+  }
+  g.globalAlpha = 1;
+  // seconds dial
+  const sec = new Date().getSeconds();
+  for (let i = 0; i < 60; i++) { const on = i <= sec; g.lineWidth = i % 5 ? 1.5 : 3; g.strokeStyle = rgba(col, (on ? .9 : .28) * (.4 + .6 * P)); spoke(i / 60 * TAU - TAU / 4, i % 5 ? 303 : 297, 312); }
+  // CPU on the left, RAM on the right
+  g.lineWidth = 7; const G = TAU / 8;
+  for (const [mid, v, dir] of [[TAU / 2, N.cpu, -1], [0, N.ram, 1]]) {
+    g.strokeStyle = rgba(col, .18); arc(276, mid - G, mid + G);
+    const from = mid + dir * G, to = from - dir * 2 * G * v / 100; g.strokeStyle = rgba(col, .4 + .6 * P); dir > 0 ? arc(276, to, from) : arc(276, from, to);
+  }
+  g.fillStyle = rgba(col, .95); g.font = "600 15px " + HF; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(`CPU ${Math.round(N.cpu)}%`, -133, 239); g.fillText(`RAM ${Math.round(N.ram)}%`, 133, 239);
+  // turning bezel and the arc-reactor coils
+  g.lineWidth = 2; g.strokeStyle = rgba(col, .5 * P); for (let i = 0; i < 3; i++) arc(252, N.turn + i * 2.094, N.turn + i * 2.094 + 1.1);
+  g.lineWidth = 9; g.strokeStyle = rgba(col, .4 * P); for (let i = 0; i < 4; i++) arc(246, -N.turn * .6 + i * 1.571, -N.turn * .6 + i * 1.571 + .16);
+  if (hv < 1) { const A = P * (1 - hv); g.lineWidth = 1.2; g.strokeStyle = rgba(col, .4 * A); arc(138, 0, TAU); arc(96, 0, TAU);
+  g.lineWidth = 15; g.strokeStyle = rgba(col, .3 * A); for (let i = 0; i < 10; i++) { const a = -N.turn * .8 + i * TAU / 10; arc(117, a, a + .42); } }
+  // the ring
+  g.strokeStyle = rgba(col, .35 + .65 * P); g.lineWidth = 9; g.beginPath();
+  if (st === "speaking") for (let i = 0; i <= 120; i++) {  // the ring itself becomes the voice
+    const a = i / 120 * TAU, w = 7 * Math.sin(a * 6 + s * 9) * Math.sin(a * 2 - s * 4) + 4 * Math.sin(a * 11 - s * 13); g[i ? "lineTo" : "moveTo"]((R + w) * Math.cos(a), (R + w) * Math.sin(a)); }
+  else g.arc(0, 0, R, 0, TAU);
+  g.stroke(); g.strokeStyle = rgba("#ffffff", .8 * P); g.lineWidth = 2.4; g.stroke();
+  if (look.bite > 0 && look.k < 1) for (const a of heartVeins().ends) {  // red spreads along the ring from every spot a vein touches
+    const w = .02 + .5 * look.bite; g.strokeStyle = VEIN; g.lineWidth = 9; arc(R, a - w, a + w); g.strokeStyle = "rgba(255,225,220,.85)"; g.lineWidth = 2.4; arc(R, a - w, a + w); }
+  g.lineWidth = 2.4; g.strokeStyle = rgba(col, .7);
+  if (st === "listening") for (let i = 0; i < 3; i++) { const q = (s * .9 + i / 3) % 1; g.strokeStyle = rgba(col, .6 * (1 - q)); arc(R + 60 - 55 * q, 0, TAU); }
+  if (st === "thinking") for (let i = 0; i < 3; i++) { const a = s * (i % 2 ? -1.9 : 2.5) + i * 2.1; g.lineWidth = 4; arc(R + 18 + i * 14, a, a + 1.5 - i * .3); }
+  if (st === "auditing") {
+    const a = s * 1.1 % TAU; g.fillStyle = rgba(col, .18); g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R - 8, a - .6, a); g.fill(); spoke(a, 0, R - 8);
+    for (let i = 0; i < 48; i++) { const b = i / 48 * TAU; g.strokeStyle = rgba(col, ((a - b + TAU) % TAU) < 2 ? .9 : .25); spoke(b, R + 16, R + 30); }
+  }
+}
+/* Everything that never moves (dot grid, big rings, the lines to the readouts) is painted once, behind. */
+function paintBack() {
+  const c = $("#hudBack"), box = $("#p-hud").getBoundingClientRect(), g = c.getContext("2d"), col = hudColour(), TAU = 6.2832;
+  c.width = box.width; c.height = box.height; if (!c.width) return;
+  g.fillStyle = rgba(col, .13); for (let y = 22; y < c.height; y += 26) for (let x = 22; x < c.width; x += 26) g.fillRect(x, y, 1.5, 1.5);
+  const q = $("#hudRing").getBoundingClientRect(), x0 = q.left - box.left + q.width / 2, y0 = q.top - box.top + q.height / 2, R = q.width / 2;
+  g.lineWidth = 1; [1.12, 1.5, 1.95].forEach((m, i) => { g.strokeStyle = rgba(col, .17 - i * .04); g.setLineDash(i % 2 ? [2, 9] : []); g.beginPath(); g.arc(x0, y0, R * m, 0, TAU); g.stroke(); }); g.setLineDash([]);
+  if (innerWidth <= 1180) return;
+  $$("#p-hud [data-link]").slice(linkCut).forEach(h => { const b = h.getBoundingClientRect(), left = b.left + b.width / 2 < box.left + x0, y = b.bottom - box.top, x = (left ? b.right + 8 : b.left - 8) - box.left;
+    const a = Math.asin(Math.max(-.9, Math.min(.9, (y - y0) / R * .8))), ex = x0 + (left ? -1 : 1) * R * 1.02 * Math.cos(a), ey = y0 + R * 1.02 * Math.sin(a), bend = x + (ex - x) * .35;
+    if (left ? ex < x + 12 : ex > x - 12) return;
+    g.strokeStyle = rgba(col, .45); g.beginPath(); g.moveTo(x, y); g.lineTo(bend, y); g.lineTo(ex, ey); g.stroke();
+    g.fillStyle = col; g.beginPath(); g.arc(ex, ey, 2.5, 0, TAU); g.fill(); });
+}
+let hudFitted = false;
+function fitHud() {  // full screen fills whatever monitor it's on, without scrolling
+  if (page !== "hud") return;
+  const g = $("#hudGrid"); g.style.zoom = 1; g.style.minHeight = 0; let z = 1;
+  if (hudFull && innerWidth > 1000) z = Math.max(.6, Math.min(2.6, innerWidth / 1400, (innerHeight - 62) / g.offsetHeight));
+  g.style.zoom = z; g.style.minHeight = `calc((100vh - 60px) / ${z})`;
+  const c = $("#hudRing"), w = Math.min(HW ? 1200 : 720, Math.round(c.getBoundingClientRect().width * devicePixelRatio)); if (w && c.width !== w) c.width = c.height = w;
+  hudFitted = !!H.system; if (!heart) setTimeout(heartVeins, 800); paintBack(); drawRing(calm.matches ? 0 : performance.now());
+}
+new ResizeObserver(fitHud).observe(document.documentElement);
+/* ---- full screen: button, F11, F, double-click on the ring; Esc leaves ---- */
+let hudFull = false, quietT = 0;
+function fullLook(on) {
+  hudFull = on; document.documentElement.classList.toggle("hudfull", on); $("#hudFs").textContent = on ? "Exit full screen (Esc)" : "Full screen (F11)";
+  if (on && !calm.matches) Object.assign(ringNow, {r: 40, core: .05, power: 0, cpu: 0, ram: 0}); hudFitted = false; $("#p-hud").classList.remove("woke"); wakePointer(); fitHud();
+}
+async function setFull(on) {
+  if (on === hudFull) return; if (on && page !== "hud") show("hud"); fullLook(on);
+  try {
+    const a = window.pywebview?.api;
+    if (a?.fullscreen) await a.fullscreen(on); else if (on) await document.documentElement.requestFullscreen(); else if (document.fullscreenElement) await document.exitFullscreen();
+  } catch (e) { if (on) { fullLook(false); toast("Full screen isn't available here.", true); } }
+}
+function wakePointer() { const c = document.documentElement.classList; c.remove("quiet"); clearTimeout(quietT); if (hudFull) quietT = setTimeout(() => c.add("quiet"), 3000); }
+addEventListener("mousemove", wakePointer);
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && hudFull && !window.pywebview?.api?.fullscreen) fullLook(false); });
+addEventListener("keydown", e => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName);
+  if (e.key === "F11" || (e.key === "f" && page === "hud" && !typing && !e.ctrlKey && !e.altKey && !e.metaKey)) { e.preventDefault(); if (!e.repeat) setFull(!hudFull); }
+  else if (e.key === "Escape" && hudFull) setFull(false);
+});
+$("#hudFs").onclick = e => { e.target.blur(); setFull(!hudFull); }; $("#hudRing").ondblclick = () => setFull(!hudFull);
+addEventListener("pywebviewready", async () => { try { if (await pywebview.api.is_full()) { show("hud"); fullLook(true); } } catch (e) {} });  // the page reloaded while full screen
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+let hudLast = 0;
+let frozen = false;
+function hudFrame() {
+  if (page !== "hud" || document.hidden) { if (tk) endTakeover(S.persona === "ultron"); setTimeout(hudFrame, 400); return; }  // costs nothing when you can't see it
+  if (H.game) {  // a game (or any full-screen app) is in front: one last picture, then nothing is drawn until it closes
+    if (tk) endTakeover(S.persona === "ultron");
+    if (!frozen) { frozen = true; hudLast = performance.now(); drawRing(hudLast); }
+    setTimeout(hudFrame, 1000); return;
+  }
+  frozen = false;
+  const now = performance.now(), quiet = !tk && (H.state === "idle" || H.state === "off"), want = calm.matches ? 1000 : HW ? (tk ? 16 : quiet ? 40 : 25) : tk ? 40 : quiet ? 110 : 45;
+  if (now - hudLast >= want - 4) {
+    hudLast = now; drawRing(calm.matches ? 0 : now);
+    const d = new Date(), k = d.toLocaleTimeString("en-GB"); if ($("#hudClock").textContent !== k) { $("#hudClock").textContent = k; $("#hudDate").textContent = d.toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"}); }
+  }
+  if (HW && want < 20) requestAnimationFrame(hudFrame); else if (HW) setTimeout(() => requestAnimationFrame(hudFrame), want - 10); else setTimeout(hudFrame, want);
+}
+setTimeout(hudFrame);
+let hudTick = 0;
+setInterval(() => { if (page === "hud" && !document.hidden && (!frozen || ++hudTick % 3 === 0)) loadHud(); }, 1500);
+/* The pill stays closed while the HUD is up, so his words appear here, and the state has to follow quickly. */
+function hudCaption() {
+  if (tk) { $("#hudState").textContent = (tk.to === "ultron" ? {sever: "Severing the strings", dark: "Signal lost", flood: "Intrusion in the core"}
+    : {sever: "Attaching the strings", dark: "Signal lost", flood: "Systems coming online"})[tk.stage]; }
+  const say = {listening: "Listening…", thinking: "Thinking…"}[H.state], t = H.state === "idle" || H.state === "off" || H.state === "auditing" ? "" : (H.text || say || "").slice(-130);
+  if ($("#hudCap").textContent !== t) $("#hudCap").textContent = t;
+}
+async function hudPulse() {
+  if (page === "hud" && !document.hidden && (H.system || tk)) {
+    try { const r = await api("hudstate"); if (r.state) { const moved = r.state !== H.state; H.state = r.state; H.text = r.text; pulseAt = performance.now(); fxStep(r.fx); hudCaption(); if (!tk && moved && r.state !== "auditing") $("#hudState").textContent = H.game ? "Game mode, display paused" : HSTATE[r.state] || r.state; } } catch (e) {}
+  }
+  setTimeout(hudPulse, tk ? 120 : frozen ? 1000 : 300);
+}
+hudPulse();
+
+/* ---------- self-review ---------- */
+let R = {}, rvSeen = "";
+const PY = /(#.*$)|("{3}|'{3}|[rbf]?"(?:\\.|[^"\\])*"?|[rbf]?'(?:\\.|[^'\\])*'?)|\b(def|class|return|if|elif|else|for|while|try|except|finally|with|as|import|from|not|and|or|in|is|None|True|False|raise|pass|break|continue|lambda|yield|global|async|await)\b/g;
+function pyLine(s) { let out = "", at = 0; for (const m of s.matchAll(PY)) { out += esc(s.slice(at, m.index)) + `<i class="${m[1] ? "co" : m[2] ? "st" : "kw"}">${esc(m[0])}</i>`; at = m.index + m[0].length; } return out + esc(s.slice(at)); }
+function diffHtml(d) {
+  return `<pre class="diff" tabindex="0">` + d.replace(/\n$/, "").split("\n").map((l, i) => {
+    const c = i < 2 ? "head" : l.startsWith("@@") ? "hunk" : l[0] === "+" ? "add" : l[0] === "-" ? "del" : "";
+    return `<span class="l ${c}">${c === "head" || c === "hunk" ? esc(l) : esc(l[0] || " ") + pyLine(l.slice(1))}</span>`; }).join("") + "</pre>";
+}
+const riskPill = r => `<span class="risk ${esc(r)}">${esc(r[0].toUpperCase() + r.slice(1))} risk</span>`;
+const HIST = {applied: "Applied", rolled_back: "Rolled back", failed: "Failed, not kept", rejected: "Rejected"};
+function rvNote(h, text) { return `<div class="empty" style="padding:8px 0;text-align:left">${h ? `<b>${h}</b> ` : ""}${text}</div>`; }
+async function loadReview(force) {
+  R = await api("review"); if (page !== "review" || R.ok === false) { if (R.ok === false) toast(R.message, true); return; }
+  const s = R.settings, run = R.run.running;
+  $$("[data-set]").forEach(i => { if (document.activeElement !== i) i.value = s[i.dataset.set]; });
+  $("#rvKill").checked = !s.SELF_REVIEW_ENABLED; $("#rvScope").checked = s.FILE_TOOLS_OUTSIDE_JARVIS;
+  $("#rvKillText").textContent = s.SELF_REVIEW_ENABLED ? `Off, so self-review is running as planned. Next audit ${when(R.next_ts)}, unless a fullscreen game is open or the battery is low.`
+    : "ON: everything is paused. No audits, and nothing can be approved or applied.";
+  $("#rvRun").disabled = run || !s.SELF_REVIEW_ENABLED; $("#rvRun").textContent = run ? "Auditing…" : "Run Audit Now";
+  $("#rvBusy").hidden = !run; $("#rvBusy").textContent = run ? `Audit running: ${R.run.stage || "starting"}. It only reads; your code can't be changed while it runs.` : "";
+  const key = JSON.stringify([R.last, R.pending, R.blocked, R.history, run, s.SELF_REVIEW_ENABLED]);
+  if (R.log !== $("#rvLog").textContent) $("#rvLog").textContent = R.log;
+  if (key === rvSeen && force !== true) return; rvSeen = key;  // don't redraw what you're reading
+  const off = run || !s.SELF_REVIEW_ENABLED ? "disabled" : "";
+  $("#rvPending").innerHTML = R.pending.map(m => `<div class="card prop" data-id="${m.id}"><h4>${m.id}. ${esc(m.title)}</h4>
+    <div class="meta">${riskPill(m.risk_level)}<code>${esc(m.target_file)}</code><span>${esc(m.agent)}</span></div>
+    <p>${esc(m.summary)}</p><div class="mon"><b>Monitor:</b> ${esc(m.monitor_notes || "No remarks.")}</div>${diffHtml(m.diff)}
+    ${m.fits ? "" : `<div class="banner warn">The file has changed since this was written, so it no longer fits. Reject it; the next audit can look again.</div>`}
+    <div class="btns"><button class="btn primary" data-rv="approve" ${m.fits ? off : "disabled"}>Approve &amp; Apply</button><button class="btn" data-rv="reject">Reject</button></div></div>`).join("")
+    || `<div class="card">${rvNote("", R.last.id ? "Nothing is waiting. The last audit left no open proposals." : "Nothing yet. Run an audit to get the first ones.")}</div>`;
+  const a = R.last, n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+  $("#rvLast").textContent = !a.id ? "No audit has finished yet." : `${when(a.finished_ts)}, ${a.status === "ok" ? "complete" : a.status}${a.reason ? ": " + a.reason : ""}. ${n(a.usage.calls, "AI request", "AI requests")}, ${(a.usage.tokens_in + a.usage.tokens_out).toLocaleString()} tokens. `
+    + (a.live_code_unchanged ? "Live code checked before and after: unchanged." : a.live_code_unchanged === false ? "These files were edited by something else meanwhile: " + (a.changed_meanwhile || []).join(", ") : "");
+  $("#rvWeak").innerHTML = (a.weaknesses || []).map(w => `<div><b>${esc(w.title)}</b><p>${esc(w.detail)}</p>${w.no_fix ? `<p>No fix was drafted: ${esc(w.no_fix)}.</p>` : ""}<small>${esc(w.agent)}${w.file ? ", " + esc(w.file) : ""}, ${esc(w.severity)} severity</small></div>`).join("") || (a.id ? rvNote("", "No weaknesses found.") : "");
+  $("#rvAdv").innerHTML = (a.advisories || []).map(w => `<div><b>${esc(w.title)}</b><p>${esc(w.detail)}</p><small>${esc(w.source)}</small></div>`).join("") || rvNote("", "None so far.");
+  $("#rvAgents").innerHTML = (a.agents || []).map(x => `<div class="r"><div><b>${esc(x.agent)}</b><p>${esc(x.note)}</p></div><span class="risk ${x.status === "ok" ? "low" : x.status === "failed" ? "high" : "medium"}">${esc({ok: "Done", failed: "Failed", partial: "Partly"}[x.status] || x.status)}</span></div>`).join("") || rvNote("", "They haven't run yet.");
+  $("#rvBlocked").innerHTML = R.blocked.map(m => `<div><b>${m.id}. ${esc(m.title)}</b><p>${esc((m.reasons || []).join("; "))}</p><details><summary>Show the diff</summary>${diffHtml(m.diff)}</details></div>`).join("") || rvNote("", "Nothing has been blocked.");
+  $("#rvHist").innerHTML = R.history.map(m => `<div data-id="${m.id}"><div class="r"><div><b>${m.id}. ${esc(m.title)}</b><p>${HIST[m.status]} ${esc(when(m.updated_at))}, <code>${esc(m.target_file)}</code>${m.status === "failed" && m.result ? ": " + esc(m.result.slice(0, 300)) : ""}</p></div>
+    ${m.status === "applied" ? `<button class="btn small" data-rv="rollback" ${run ? "disabled" : ""}>Rollback</button>` : ""}</div><details><summary>Show the diff</summary>${diffHtml(m.diff)}</details></div>`).join("") || rvNote("", "You haven't decided on any proposal yet.");
+}
+async function rvPost(body, btn) { const go = () => api("review", body); let r; try { r = btn ? await busy(btn, go) : await go(); } catch (e) { r = {ok: false, message: "The dashboard service didn't answer."}; }
+  toast(r.message || "Done.", !r.ok); if (r.detail) console.warn(r.detail); await loadReview(true); pollStatus(); return r; }
+$("#p-review").addEventListener("click", e => {
+  const b = e.target.closest("[data-rv]"); if (!b) return;
+  const id = +b.closest("[data-id]").dataset.id, m = [...R.pending, ...R.history].find(x => x.id === id), act = b.dataset.rv;
+  if (act === "approve" && m.risk_level === "high" && !confirm(`Proposal ${id} is rated high risk. Apply it to ${m.target_file}?`)) return;
+  $$("#p-review [data-rv]").forEach(x => x.disabled = true);
+  rvPost({action: act, id, diff_sha256: m.diff_sha256}, b);
+});
+$("#rvRun").onclick = e => rvPost({action: "run"}, e.target);
+$("#rvKill").onchange = e => rvPost({action: "settings", values: {SELF_REVIEW_ENABLED: !e.target.checked}});
+$("#rvScope").onchange = e => rvPost({action: "settings", values: {FILE_TOOLS_OUTSIDE_JARVIS: e.target.checked}});
+$$("[data-set]").forEach(i => i.onchange = () => rvPost({action: "settings", values: {[i.dataset.set]: i.type === "number" ? Number(i.value) : i.value}}));
+setInterval(() => { if (page === "review" && !document.hidden && !S.busy) loadReview().catch(() => {}); }, 4000);
+
+/* ---------- boot ---------- */
+try { const p = localStorage.getItem("jarvisPage"); if (p && $("#p-" + p)) page = p; } catch (e) {}
+window.addEventListener("pywebviewready", () => { document.title = ""; renderStatus(); });
+show(page); pollStatus();
+api("settings").then(d => { if (d?.values?.PERSONALITY) applyPersona(d.values.PERSONALITY); }).catch(() => {});
+// Poll only while the window is visible: a minimised Jarvis window costs nothing.
+setInterval(() => { if (!document.hidden) pollStatus(); }, 2000);
+setInterval(() => { if (document.hidden || recording) return;
+  if (page === "overview" || page === "logs" || (page === "updates" && !S.busy)) refreshPage(); }, 5000);
+</script>
+</body>
+</html>

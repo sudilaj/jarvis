@@ -1,0 +1,24 @@
+# Environment and caches
+venv/
+__pycache__/
+*.pyc
+.env
+*.log
+
+# Personal data: never publish
+Chat_Memories/
+Notes/
+Projects/
+voice_samples/
+voice_training/
+settings.json
+proposals/
+update_packages/
+
+# Local backups of old versions
+backups/
+backup_v1/
+
+# Shortcuts and generated files
+*.lnk
+*.bak.json
