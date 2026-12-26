@@ -57,10 +57,13 @@ CORE_FILES = {
     "config.py", "island.py", "winutils.py", "audio.py", "memory.py", "browser_tools.py",
     "system_tools.py", "vision.py", "tools.py", "brain.py", "jarvis.py", "activity.py", "voice_profile.py",
     "web_search.py", "govee_tools.py", "turnctl.py", "file_tools.py", "agent.py", "spotify_api.py", "spotify_extras.py", "learning.py",
-    "group_chat.py", "chat_reply.py", "gemini_quota.py", "riot_login.py", "netflix_open.py", "telegram_bot.py", "stats.py", "cloud.py", "announce.py", "mcp_client.py", "research.py",
-    "persona_switch.py", "monitors.py", "product_watch.py", "semindex.py", "google_api.py", "briefing.py", "coach.py",
+    "group_chat.py", "chat_reply.py", "discord_live.py", "hud_feed.py", "hud_show.py", "gemini_quota.py", "riot_login.py", "netflix_open.py", "telegram_bot.py", "stats.py", "cloud.py", "announce.py", "mcp_client.py", "research.py",
+    "bargein.py", "choices.py", "claude_tools.py", "desktop.py", "documents.py", "games.py", "gemini_models.py", "grid_overlay.py", "headsup.py", "inbox.py", "journal.py",
+    "livenotes.py", "local_api.py", "modes.py", "own_commands.py", "people.py", "planner.py", "recall.py", "schedules.py", "screenlog.py", "suggest.py", "timeparse.py",
+    "toolkit.py", "everyday.py", "guard.py", "holdtype.py", "quiz.py", "selection.py", "showme.py", "wa_unread.py", "watch_together.py", "webagent.py", "whatsapp.py", "about_me.py", "dropped.py", "focus_guard.py", "morning.py", "pointer.py", "projects.py", "red_pen.py", "openai_brain.py", "redact.py", "voice_id.py",
+    "persona_switch.py", "monitors.py", "product_watch.py", "page_api.py", "semindex.py", "google_api.py", "briefing.py", "coach.py",
 }
-SELF_FILES = {"dashboard.py", "jarvisctl.py", "app.py", "voice_training.py", "memory_admin.py", "discord_store.py", "riot_store.py", "netflix_store.py", "packages.py"}
+SELF_FILES = {"dashboard.py", "jarvisctl.py", "app.py", "voice_training.py", "memory_admin.py", "discord_store.py", "riot_store.py", "netflix_store.py", "packages.py", "home_data.py", "music_feel.py"}
 NO_WINDOW = subprocess.CREATE_NO_WINDOW
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE = "JarvisDashboard"
@@ -740,15 +743,51 @@ def review_post(body: dict) -> dict:
     return {"ok": False, "message": "unknown action"}
 
 
-def hud_state() -> dict:
+_hud_apps: dict = {"t": 0.0, "open": set()}
+
+
+def hud_map() -> list[dict]:
+    """The dots of the HUD's system map: what he is connected to and whether it's there right now."""
+    import gemini_quota
+    import home_data
+    import hud_feed
+    import winutils
+    if time.time() - _hud_apps["t"] > 6:
+        _hud_apps.update(open={w["exe"].lower() for w in winutils.list_top_windows() if w["exe"]}, t=time.time())
+    apps, net = _hud_apps["open"], hud_feed.internet()
+    light, tg = home_data.light() or {}, read_json(config.APPDATA_DIR / "telegram_status.json", {}) or {}
+    return [{"id": "ai", "name": "Gemini", "on": net and not gemini_quota.blocked()}, {"id": "web", "name": "Web", "on": net},
+            {"id": "discord", "name": "Discord", "on": "discord.exe" in apps}, {"id": "whatsapp", "name": "WhatsApp", "on": any(a.startswith("whatsapp") for a in apps)},
+            {"id": "music", "name": "Spotify", "on": "spotify.exe" in apps}, {"id": "light", "name": "Light", "on": bool(light.get("on")) and not light.get("offline")},
+            {"id": "phone", "name": "Telegram", "on": bool(tg.get("running")) and time.time() - tg.get("last_poll", 0) < 180}, {"id": "screen", "name": "Screen", "on": SUP.running()}]
+
+
+def hud_alert(battery: dict) -> dict | None:
+    """Something about the PC itself that needs you, worst first."""
+    import hud_feed
+    if not hud_feed.internet():
+        return {"kind": "offline", "text": "No internet. The offline brain takes over."}
+    if battery.get("percent") is not None and not battery["plugged"] and battery["percent"] <= 20:
+        return {"kind": "battery", "text": f"Battery at {battery['percent']}%. Plug in."}
+    return None
+
+
+def ultron_since(up: float) -> float:
+    """When Ultron took over, for the veins that grow while he's in charge."""
+    fx = read_json(config.APPDATA_DIR / "persona_fx.json", {}) or {}
+    return fx.get("t", 0) if fx.get("to") == "ultron" and fx.get("t") else time.time() - (up or 0)
+
+
+def hud_state(known_voice: str = "") -> dict:
     """Just the live state and caption; the HUD asks for this several times a second."""
     fx = read_json(config.APPDATA_DIR / "persona_fx.json", {}) or {}  # a character switch in progress (persona_switch.py)
     fx = fx if time.time() - fx.get("t", 0) < 40 else None
     if not SUP.running():
         return {"state": "off", "text": "", "fx": fx}
+    import hud_feed
     s = read_json(config.STATE_FILE, {}) or {}
     state = s.get("hud_status") or s.get("status", "idle")
-    return {"state": "auditing" if state == "idle" and audit_running() else state, "text": s.get("hud_text") or s.get("text", ""), "fx": fx}
+    return {"state": "auditing" if state == "idle" and audit_running() else state, "text": s.get("hud_text") or s.get("text", ""), "fx": fx, **hud_feed.for_page(known_voice)}
 
 
 def hud() -> dict:
@@ -763,9 +802,18 @@ def hud() -> dict:
         state = "auditing"
     hist = activity.read(config.HISTORY_FILE, limit=400)
     today = datetime.now().date()
+    battery = winutils.battery()
+    import planner
+    import research
     return {"state": state, "text": st["island_text"], "online": st["online"], "game": st["wake_paused"], "uptime_s": st["uptime_s"],
             "system": winutils.system_load(), "jarvis": _cpu_ram(hb.get("pid")) if st["running"] else None,
-            "battery": winutils.battery(),
+            "battery": battery, "map": hud_map(), "pc_alert": hud_alert(battery), "since": ultron_since(st["uptime_s"]) if st["persona"] == "ultron" else 0,
+            "waiting": hb.get("waiting", []) if st["running"] else [], "unread": st["unread"], "live": bool(hb.get("live")),
+            "soon": [{"kind": i["kind"], "label": str(i.get("label", ""))[:40], "at": i["at"], "made": i.get("made", 0)} for i in planner.upcoming() if i["at"] - time.time() < 86400][:8],
+            "week": [{"kind": i["kind"], "label": str(i.get("label", ""))[:60], "at": i["at"], "all_day": bool(i.get("all_day"))}
+                     for i in planner.upcoming(("alarm", "reminder", "event", "yearly")) if i["at"] - time.time() < 7 * 86400][:40],
+            "research": research.status(),
+            "boot": {"version": st["version"], "tools": len((read_json(config.MANIFEST_FILE, {}) or {}).get("tools", [])) or None, "model": config.GEMINI_MODEL, "wake": st["persona"] == "ultron" and "Hey Ultron" or "Hey Jarvis"},
             "commands_today": sum(1 for h in hist if h.get("heard") and datetime.fromtimestamp(h.get("ts", 0)).date() == today),
             "gemini_today": stats.calls_today(),
             "recent": [{"ts": h.get("ts", 0), "heard": str(h.get("heard", ""))[:70], "outcome": h.get("outcome", ""),
@@ -942,6 +990,7 @@ def status() -> dict:
         "island": island.get("hud_status") or island.get("status", "idle") if running else "off",
         "island_text": island.get("hud_text") or island.get("text", "") if running else "",
         "wake_paused": hb.get("wake_paused", False),
+        "unread": hb.get("unread", 0) if running else 0,
         "crash_loop": SUP.crash_loop,
         "restarting_in": max(0, int(SUP.next_restart_at - time.time())) if SUP.next_restart_at else 0,
         "pending_changes": WATCHER.pending,
@@ -969,6 +1018,27 @@ def updates() -> dict:
     return {"plugins": plugins, "backups": list_backups(), "events": events,
             "pending": WATCHER.pending, "pending_error": WATCHER.last_error,
             "auto_restart": SUP.state.get("auto_restart", True)}
+
+
+def plans_get() -> dict:
+    """What's coming up (planner.py), your schedules, the to-do list, and an open "which one?" list."""
+    import choices
+    import planner
+    import schedules
+    d = planner.load()
+    return {"items": [{"id": i["id"], "kind": i["kind"], "label": i.get("label", ""), "at": i["at"], "all_day": bool(i.get("all_day"))} for i in planner.upcoming()[:12]],
+            "schedules": [{"command": s["command"], "next": s["next"]} for s in schedules.load()[:12]],
+            "todo": planner.todo_lines("to-do", d)[:12], "choice": choices.shown()}
+
+
+def plans_cancel(item_id) -> dict:
+    import planner
+    with planner._lock:
+        d = planner.load()
+        n = len(d["items"])
+        d["items"] = [i for i in d["items"] if str(i["id"]) != str(item_id)]
+        planner.save(d)
+    return {"ok": len(d["items"]) < n, "message": "Cancelled." if len(d["items"]) < n else "That one is already gone."}
 
 
 def get_settings() -> dict:
@@ -1287,6 +1357,11 @@ def jarvis_post(path: str, body: dict, timeout: float = 180) -> dict:
         return {"ok": False, "message": f"Jarvis didn't answer: {exc}"}
 
 
+def page(do: str, timeout: float = 20, **kw) -> dict:
+    """Ask the running Jarvis (page_api.py): his inbox is in his memory, not on disk."""
+    return jarvis_post("/page", {"do": do, **kw}, timeout)
+
+
 def send_command(text: str) -> dict:
     return jarvis_post("/command", {"text": text, "speak": True})
 
@@ -1386,6 +1461,22 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _beat(self) -> None:
+        """The music's bands, line after line, until the page has enough."""
+        import music_feel
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            for line in music_feel.frames():
+                self.wfile.write(line.encode())
+                self.wfile.flush()
+        except OSError:
+            pass  # the page closed it
+
     def _json(self, obj, code: int = 200) -> None:
         self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"))
 
@@ -1462,9 +1553,30 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/review":
                 self._json(review_get())
             elif url.path == "/api/hudstate":
-                self._json(hud_state())
+                self._json(hud_state((q.get("voice") or [""])[0]))
             elif url.path == "/api/hud":
                 self._json(hud())
+            elif url.path == "/api/home":
+                import home_data
+                self._json(home_data.home())
+            elif url.path == "/api/music":
+                import home_data
+                self._json({"music": home_data.music(), "weather": home_data.weather()})
+            elif url.path == "/api/cover":
+                import home_data
+                self._json(home_data.cover())
+            elif url.path == "/api/beat":
+                self._beat()
+            elif url.path == "/api/messages":
+                self._json(page("messages"))
+            elif url.path == "/api/recap":
+                import home_data
+                self._json(home_data.recap())
+            elif url.path == "/api/meanings":
+                import coach
+                self._json({"items": list(reversed(coach.meanings()))})
+            elif url.path == "/api/plans":
+                self._json(plans_get())
             elif url.path == "/api/lab":
                 self._json(lab_get())
             elif url.path == "/api/telegram":
@@ -1492,7 +1604,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", 0) or 0)
-            if length > 5_000_000:
+            if length > (29_000_000 if url.path == "/api/ask-file" else 5_000_000):
                 self._json({"ok": False, "message": "File too large."}, 413)
                 return
             body = json.loads(self.rfile.read(length) or b"{}")
@@ -1551,6 +1663,42 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(set_autostart(bool(body.get("enabled"))))
             elif p == "/api/mic":
                 self._json(mic_measure(body.get("seconds", 3)))
+            elif p == "/api/home":
+                import home_data
+                if body.get("action") == "light":
+                    self._json(home_data.set_light(str(body.get("power", "")), int(body.get("brightness") or 0), str(body.get("color", ""))))
+                else:
+                    self._json(home_data.control(str(body.get("what", ""))))
+            elif p == "/api/quick":
+                import home_data
+                if body.get("action") == "run":
+                    self._json(home_data.run_button(str(body.get("id", "")), send_command))
+                elif body.get("action") == "suggest":
+                    self._json({"ok": True, "items": home_data.suggestions()})
+                else:
+                    self._json(home_data.save_buttons(body.get("buttons")))
+            elif p == "/api/messages":
+                do = body.get("action")
+                if do not in ("seen", "draft", "send"):
+                    self._json({"ok": False, "message": "unknown action"}, 400)
+                else:
+                    self._json(page(do, 170, key=body.get("key"), text=body.get("text"), drafted=body.get("drafted"), avoid=body.get("avoid")))
+            elif p == "/api/ask-file":  # a file dropped on the page, then questions about it
+                if body.get("content_b64") is not None:
+                    import dropped
+                    where, why = dropped.save(body.get("name", ""), base64.b64decode(body["content_b64"]))
+                    self._json(page("file", path=str(where)) if where else {"ok": False, "message": why})
+                else:
+                    self._json(page("ask_file", 150, question=body.get("question", "")))
+            elif p == "/api/wrong":
+                import coach
+                self._json(coach.remove_meaning(str(body["forget"])) if body.get("forget") else
+                           page("wrong", heard=body.get("heard"), ts=body.get("ts"), meant=body.get("meant")))
+            elif p == "/api/recap":
+                import home_data
+                self._json(home_data.funny(lambda items: page("funny", 90, items=items)))
+            elif p == "/api/plans":
+                self._json(plans_cancel(body.get("cancel")))
             elif p == "/api/command":
                 text = str(body.get("text", "")).strip()
                 self._json(send_command(text) if text else {"ok": False, "message": "Type something first."})
@@ -1591,7 +1739,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not chat:
                         self._json({"ok": False, "message": "Type the group's name first."})
                         return
-                    msg = group_chat.start_group_chat(chat, str(body.get("app", "whatsapp")),
+                    msg = group_chat.start_group_chat(chat, "whatsapp",
                                                       int(body.get("every", 30) or 30), int(body.get("for", 0) or 0),
                                                       bool(body.get("away", True)))
                 elif body.get("action") == "settings":

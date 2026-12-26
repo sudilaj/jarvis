@@ -72,10 +72,11 @@ ULTRON_DSP_INTENSITY = 1.5        # 0.5 = subtle, 1.0 = default, 1.5 = heavy (th
 # Brains
 # ---------------------------------------------------------------------------
 GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_FALLBACK_MODEL = "gemini-3.1-flash-lite"  # asked as well when the main one is slow or failing
 GEMINI_API_KEY = _env("GEMINI_API_KEY")
 OLLAMA_MODEL = "qwen2.5:3b"
 OLLAMA_KEEP_ALIVE = "30s"
-OLLAMA_GPU_MODE = "auto"    # auto = CPU (0 VRAM) while a fullscreen game is open, GPU otherwise | cpu | gpu
+OLLAMA_GPU_MODE = "cpu"     # cpu = never the graphics card | auto = CPU while a fullscreen game is in front, GPU otherwise | gpu
 OLLAMA_CPU_THREADS = 4      # threads the offline brain may use when it runs on the CPU
 # Extra free cloud brains used after Gemini's free quota runs out and before the offline model.
 # Keys: env vars NVIDIA_API_KEY / OPENROUTER_API_KEY (never in files). Model names change often: edit them in Settings.
@@ -103,8 +104,13 @@ SAMPLE_RATE = 16000
 CHUNK_SIZE = 1280                 # 80 ms @ 16 kHz (what openwakeword expects)
 SILENCE_THRESHOLD = 350           # RMS (int16). Lower if quiet words get cut off; raise if room noise keeps it open.
 INITIAL_WAIT_SECONDS = 4.0        # How long to wait for you to START speaking
-TRAILING_SILENCE_SECONDS = 1.8    # Stop after this much continuous silence once speech started
-MAX_RECORD_SECONDS = 15.0         # Hard cap
+TRAILING_SILENCE_SECONDS = 0.9    # Stop after this much silence (short commands)
+LONG_PAUSE_SECONDS = 1.6          # ...once you have been talking for 4 s, a pause must last this long
+UNFINISHED_WAIT_SECONDS = 3.5     # "send a message to ..." and then silence: wait this long for the rest
+DICTATION_SECONDS = 300           # "take dictation" / "long prompt": longest recording
+DICTATION_PAUSE = 3.0             # ...which ends after this much silence
+MIN_CONFIDENCE = 0.35             # speech-to-text less sure than this is treated as noise
+MAX_RECORD_SECONDS = 60.0         # Hard cap
 CONFIRM_RISKY = True              # ask "Send '...'?" / "Delete ...?" before risky actions (voice turns)
 YES_NO_SECONDS = 8.0              # how long to wait for a yes/no answer
 FOLLOWUP_SECONDS = 6.0            # after Jarvis asks a question, listen this long without the wake word
@@ -122,6 +128,32 @@ BACKGROUND_GEMINI_PER_DAY = 60    # cap for research/watches/briefing/review so 
 BRIEFING_CITY = "Your City"         # weather for the morning briefing
 BRIEFING_NEWS = "Your Country"       # headline topic for the briefing (plus world news)
 BRIEFING_TIME = ""                # e.g. "08:00": give the briefing by himself once a day when you're at the PC ("" = only when asked)
+SAY_ON_IT = True                  # "On it" when a command takes more than 2 seconds
+ADDRESS_EVERY = 3                 # say "Sir" in about 1 fixed reply out of this many (1 = always)
+BARGE_IN = True                   # talk over him to stop him (needs voice training; echo is removed first)
+INBOX_ENABLED = True              # read out new Discord/WhatsApp messages from people on your list and offer a reply
+INBOX_WHATSAPP = True
+QUICK_SOUNDS = True               # a soft sound instead of words for simple things you can see happen ("Opening Chrome")
+EARLY_LISTEN = True               # start transcribing during the pause that ends your sentence
+SCAM_GUARD = True                 # after reading an email, message or page, anything you didn't ask for needs your yes
+TYPE_KEY = "ctrl+alt+j"           # hold it and talk: the words are typed where your cursor is ("" = off)
+POINT_KEY = "ctrl+alt+q"          # hold it over something on the screen and ask about it ("" = off)
+TYPE_TIDY = True                  # take out ums and fix punctuation in what you dictate that way
+INBOX_ANYONE = True               # WhatsApp: read private messages from anyone, not only people on your list
+INBOX_MAX_AGE_MINUTES = 60        # don't offer a reply to something older than this
+IGNORE_MIC_APPS = "discord"       # comma list: apps that hold the microphone all the time (don't count as a call)
+SCREEN_MEMORY = False             # "where did I see X?": keeps the words (never pictures) of your front window for 24 h
+HEADS_UP = True                   # quiet heads-ups about your calendar, reminders and messages (never acts)
+HEADS_UP_QUIET = "22:30-08:00"
+HEADS_UP_MAX = 5                  # a day
+REMIND_MINUTES_BEFORE = 30        # an event also gets a reminder this long before
+GAMES = ""                        # comma list of extra game programs (e.g. "javaw.exe")
+NOT_GAMES = ""                    # comma list of fullscreen programs that aren't games
+WAKE_PAUSE = "games"              # games | fullscreen: when the wake word pauses (the hotkey always works)
+LOCAL_API = False                 # OpenAI-style /v1/chat/completions on 127.0.0.1 (chat only)
+LOCAL_API_COMMANDS = False        # let that API run commands too
+WATCH_TOPIC = ""                  # "watch together": shared channel name...
+WATCH_PARTNER = "your friend"
 MIN_SPEECH_CHUNKS = 3             # Ignore blips shorter than ~240 ms
 
 # ---------------------------------------------------------------------------
@@ -203,6 +235,38 @@ EDITABLE_SETTINGS = {
     "SELF_REVIEW_MAX_FILES": int,
     "SELF_REVIEW_MAX_PROPOSALS": int,
     "SELF_REVIEW_MAX_CALLS": int,
+    "LONG_PAUSE_SECONDS": float,
+    "UNFINISHED_WAIT_SECONDS": float,
+    "DICTATION_SECONDS": int,
+    "DICTATION_PAUSE": float,
+    "MIN_CONFIDENCE": float,
+    "GEMINI_FALLBACK_MODEL": str,
+    "SAY_ON_IT": bool,
+    "ADDRESS_EVERY": int,
+    "BARGE_IN": bool,
+    "INBOX_ENABLED": bool,
+    "INBOX_WHATSAPP": bool,
+    "INBOX_ANYONE": bool,
+    "QUICK_SOUNDS": bool,
+    "EARLY_LISTEN": bool,
+    "SCAM_GUARD": bool,
+    "TYPE_KEY": str,
+    "TYPE_TIDY": bool,
+    "POINT_KEY": str,
+    "INBOX_MAX_AGE_MINUTES": int,
+    "IGNORE_MIC_APPS": str,
+    "SCREEN_MEMORY": bool,
+    "HEADS_UP": bool,
+    "HEADS_UP_QUIET": str,
+    "HEADS_UP_MAX": int,
+    "REMIND_MINUTES_BEFORE": int,
+    "GAMES": str,
+    "NOT_GAMES": str,
+    "WAKE_PAUSE": str,
+    "LOCAL_API": bool,
+    "LOCAL_API_COMMANDS": bool,
+    "WATCH_TOPIC": str,
+    "WATCH_PARTNER": str,
     "FILE_TOOLS_OUTSIDE_JARVIS": bool,
 }
 

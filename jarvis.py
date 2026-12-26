@@ -8,6 +8,8 @@ import config  # noqa: F401  - must be first: fixes stdout/stderr under pythonw.
 
 import json
 import os
+import random
+import re
 import secrets
 import sys
 import threading
@@ -18,10 +20,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import activity
 import audio
+import bargein
 import brain
+import games
+import hud_feed
 import island
+import holdtype
+import morning
+import pointer
+import inbox
+import journal
 import learning
 import memory
+import modes
 import persona_switch
 import system_tools
 import tools
@@ -47,7 +58,7 @@ def _say(reply: str, readout: str, streamer=None, streamed: bool = False) -> Non
         _hotkey_event.clear()
     reply = turnctl.unsir(reply)
     if reply:
-        print(f"{memory.persona()}: {reply}")
+        print(f"{memory.persona()}: {'(screen memory)' if reply == _private_reply['text'] else reply}")
         if streamed and streamer is not None:
             rest = streamer.unspoken() if streamer.failed else ""  # the streaming voice broke: finish normally
             if rest and not _hotkey_event.is_set():
@@ -57,6 +68,19 @@ def _say(reply: str, readout: str, streamer=None, streamed: bool = False) -> Non
     if readout and not _hotkey_event.is_set():
         audio.speak(readout, _hotkey_event)
     island.set_state("idle")
+
+
+# simple things you can see happen: a soft sound says enough
+_SOUND_ONLY = {"open_app", "close_app", "minimize_app", "open_website", "set_volume", "press_key", "youtube_playback", "play_music", "play_spotify", "spotify_volume", "set_app_volume",
+               "window_control", "show_desktop", "scroll_screen", "close_tab", "type_text"}
+_SOUND_WORDS = re.compile(r"^(?:Opening|Opened|Closing|Closed|Minimi[sz]ed|Volume \d+ percent|Muted|Sound's back|Playing|Paused|Pressed|Typed|Done|Switched|Scrolled|\w+'s volume is now)\b", re.I)
+
+
+def _sound_only(reply: str, readout: str) -> bool:
+    """True for a plain "Opening Chrome." after a shortcut that worked. Problems, questions and answers are always spoken."""
+    names = [n for n, _, _ in tools.TURN_LOG]
+    return bool(getattr(config, "QUICK_SOUNDS", True) and brain.LAST_BRAIN == "instant" and names and not readout and set(names) <= _SOUND_ONLY
+                and len(reply.split()) <= 14 and _SOUND_WORDS.match(reply) and "?" not in reply and not brain._fast_failed(reply))
 
 
 def _outcome_for(reply: str) -> str:
@@ -79,11 +103,49 @@ def _self_review_news() -> str:
     return news
 
 
+_QUIET_WORK = re.compile(r"\b(?:song|shazam|sings?|singing|notes?|dictat\w+|type|joke|sing)\b", re.I)
+_timing = {"stt": 0.0}
+_private_reply = {"text": None}
+
+
+def _on_it(text: str, done: threading.Event) -> None:
+    """Still working after 2 seconds on something you asked for: say so, once. Never over a question or an answer."""
+    if done.wait(2.0) or not brain._ACTION_WORDS.search(text) or _QUIET_WORK.search(text) or turnctl._state.get("asked") or turnctl.CANCEL.is_set():
+        return
+    if audio.FIRST_SOUND["t"]:  # he is already answering (say_now also gives way if anything is being said)
+        return
+    if audio.say_now("Working on it." if brain.ULTRON_MODE else random.choice(("On it.", "One moment.", "Working on it."))):
+        audio.FIRST_SOUND["t"] = 0.0
+        if not done.is_set():
+            island.set_state("thinking", "Thinking...")
+
+
 def handle_text(text: str, source: str, speak: bool = True, return_readout: bool = False):
     """Run one command through the brain, log it, and (optionally) speak the reply. Caller holds _turn_lock."""
+    asleep = modes.intercept(text, source)  # "go to sleep" / "wake up"
+    if asleep is not None:
+        print(f"[modes] {asleep or 'asleep: ignored'}")
+        tools.TURN_LOG.clear()
+        if asleep:
+            activity.record_command(source=source, heard=text, reply=asleep, outcome="done", brain="instant", tools=[], latency_ms=0, readout_words=0)
+            if speak:
+                _say(asleep, "")
+        return (asleep, "") if return_readout else asleep
+    done = threading.Event()
+    audio.FIRST_SOUND["t"] = 0.0
+    if speak and getattr(config, "SAY_ON_IT", True) and source.startswith(("wake", "hotkey")):
+        threading.Thread(target=_on_it, args=(text, done), daemon=True, name="on-it").start()
+    try:
+        return _handle_text(text, source, speak, return_readout, done)
+    finally:
+        done.set()
+
+
+def _handle_text(text: str, source: str, speak: bool, return_readout: bool, done: threading.Event):
     t0 = time.time()
     reply, readout = "", ""
     switch = order = ""
+    hud_feed.turn(text)
     streamer = None
     if speak and getattr(config, "STREAM_REPLIES", True) and not source.startswith("telegram"):
         _hotkey_event.clear()
@@ -115,26 +177,41 @@ def handle_text(text: str, source: str, speak: bool = True, return_readout: bool
         if streamer is not None:
             brain.end_stream()
             streamer.close()
+        done.set()
+    t_answer = time.time()
+    hud_feed.done(outcome in ("done", "cancelled"))
+    private = brain.PRIVATE  # an answer from the screen memory: it stays out of every log
+    brain.PRIVATE = False
+    _private_reply["text"] = reply if private else None
     activity.record_command(
-        source=source, heard=text, reply=reply, outcome=outcome, brain=brain.LAST_BRAIN,
+        source=source, heard=text, reply="(screen memory)" if private else reply, outcome=outcome, brain=brain.LAST_BRAIN,
         tools=[name for name, _, _ in tools.TURN_LOG], latency_ms=int((time.time() - t0) * 1000),
         readout_words=len(readout.split()) if readout else 0,
     )
     try:  # training data for your own assistant (local only). Approvals are left out: he must never learn to claim one
-        if not order and not switch:
+        if not order and not switch and not private:
             learning.log_turn(text, reply, list(tools.TURN_LOG), brain.LAST_BRAIN, outcome, source)
     except Exception as exc:
         print(f"[learning] couldn't log the turn: {exc}")
+    if outcome == "done":
+        journal.from_tools(list(tools.TURN_LOG))  # "what did I do today?"
     if outcome == "done" and not switch and not order and not reply.rstrip().endswith("?"):
         news = _self_review_news()
         if news and speak:
             readout = f"{readout}\n{news}".strip()
         elif news:
             reply = f"{reply}\n\n{news}"
-    if speak:
+    if speak and outcome == "done" and source.startswith(("wake", "hotkey")) and _sound_only(reply, readout):
+        print(f"[sound] {reply}")
+        audio.chime()
+        island.set_state("idle")
+    elif speak:
         _say(reply, readout, streamer, bool(streamer is not None and brain.STREAMED))
     elif streamer is not None:
         streamer.wait()
+    heard_at = audio.FIRST_SOUND["t"]
+    print(f"[time] speech to text {_timing['stt']:.1f} s, answer {t_answer - t0:.1f} s" + (f", first sound after {heard_at - t0:.1f} s" if heard_at else ""))
+    _timing["stt"] = 0.0
     return (reply, readout) if return_readout else reply
 
 
@@ -156,6 +233,27 @@ def _remote_command(text: str, asker, speak: bool) -> str:
                 island.set_state("idle", "")
             except Exception:
                 pass
+
+
+def _unattended(text: str, source: str) -> str:
+    """A command nobody is standing behind (a schedule, another program): anything that needs a yes is refused."""
+    with _turn_lock:
+        _status["in_turn"] = True
+        turnctl.begin(source, asker=lambda q: False)
+        try:
+            reply, readout = handle_text(text[:2000], source, speak=False, return_readout=True)
+            return f"{reply} {readout}".strip()
+        finally:
+            turnctl.end()
+            _status["in_turn"] = False
+            island.set_state("idle")
+
+
+def _run_schedule(command: str) -> None:
+    import announce
+    reply = _unattended(command, "schedule")
+    if reply:
+        announce.say(reply)
 
 
 def _announce_speak(text: str) -> None:
@@ -187,6 +285,155 @@ def _is_owner_voice(wav_path: str) -> bool:
         return True
 
 
+def _understand(stream, wav: str) -> str:
+    """Recording -> words. A sentence that clearly isn't finished is waited for."""
+    t = time.time()
+    text = audio.transcribe(wav)
+    _timing["stt"] = time.time() - t
+    return audio.finish_sentence(stream, wav, text) if text else ""
+
+
+def _dictation(stream, kind: str, source: str) -> str:
+    """ "Take dictation" types what you say next (or keeps it as a note); "let me explain" listens to one long request."""
+    audio.speak("Go ahead. Say that's all when you're done." if kind == "type" else "I'm listening. Take your time.", _hotkey_event)
+    text = audio.dictate(stream)
+    if not text:
+        _say("I didn't catch anything.", "")
+        return ""
+    print(f"[dictation] {len(text.split())} words")
+    if kind == "ask":
+        return handle_text(text, source)
+    try:
+        import uiautomation as auto
+        with auto.UIAutomationInitializerInThread():
+            f = auto.GetFocusedControl()
+            box = f is not None and f.ControlTypeName in ("EditControl", "DocumentControl") and not winutils.own_dashboard(winutils.user32.GetForegroundWindow())
+            reply = tools.TOOL_MAP["type_text"](text) if box else ""
+    except Exception as exc:
+        print(f"[dictation] {exc}")
+        reply = ""
+    if not reply.startswith("Typed"):
+        tools.TOOL_MAP["create_note"](f"Dictation {datetime.now():%d %b %H.%M}", text)
+        reply = "No text box was selected, so I saved it as a note."
+    _say(reply, "")
+    return ""
+
+
+_JUST_STOP = re.compile(r"^(?:(?:hey\s+)?(?:jarvis|ultron)[\s,.!]+)?(?:(?:ok(?:ay)?|no|alright)[\s,.!]+)*(?:stop(?:\s+(?:it|talking|now))?|shut\s+up|be\s+quiet|quiet|enough|that'?s\s+enough|never\s?mind|cancel|"
+                        r"okay|ok|got\s+it|thanks?(?:\s+you)?|hold\s+on|wait)[\s.!]*$", re.I)
+
+
+def _conversation(stream, text: str, source: str) -> None:
+    """Your request, then as many rounds as it takes: you talked over him, or he asked you something."""
+    kind = audio.wants_dictation(text)
+    reply = _dictation(stream, kind, source) if kind else handle_text(text, source)
+    rounds = 0
+    for _ in range(12):
+        if turnctl.CANCEL.is_set():
+            return
+        lead = bargein.take()
+        if lead is not None:  # you talked over him: he stopped, and this is what you were saying
+            wav = audio.record_command(stream, initial_wait=3, flush=False, lead=lead)
+            said = _understand(stream, wav) if wav else ""
+            print(f"[{datetime.now():%H:%M:%S}] Over him: {said!r}")
+            if not said or _JUST_STOP.match(said):
+                return
+            reply = handle_text(said, source)
+            continue
+        # He asked something: listen for the answer without the wake word (a few rounds at most).
+        if rounds >= int(config.FOLLOWUP_ROUNDS) or not reply or not reply.rstrip().endswith("?"):
+            return
+        rounds += 1
+        answer = turnctl.listen_for_followup(config.FOLLOWUP_SECONDS)
+        print(f"[{datetime.now():%H:%M:%S}] Follow-up: {answer!r}")
+        if not answer:
+            return
+        reply = handle_text(answer, source + "-followup")
+
+
+def _inbox_turn(stream, batch: dict) -> None:
+    """A friend wrote: read it out, offer a reply, and wait for your answer."""
+    with _turn_lock:
+        _status["in_turn"] = True
+        turnctl.begin("inbox", stream)
+        try:
+            print(f"[inbox] {batch['app']} message from {batch['person']}")
+            inbox.handle(batch, lambda s: _say(s, ""), lambda q: turnctl.ask_text(q, 7.0))
+        except turnctl.Cancelled:
+            print("[cancel] turn cancelled")
+        except Exception:
+            traceback.print_exc()
+        finally:
+            turnctl.end()
+            _status["in_turn"] = False
+            island.set_state("idle")
+            audio.flush_stream(stream)
+
+
+def _type_turn(stream) -> None:
+    """Hold the key, talk, let go: the words go into the box you're in."""
+    if games.wake_paused():
+        return
+    with _turn_lock:
+        _status["in_turn"] = True
+        turnctl.begin("type", stream)
+        try:
+            holdtype.run(stream)
+        except turnctl.Cancelled:
+            print("[cancel] turn cancelled")
+        except Exception:
+            traceback.print_exc()
+        finally:
+            turnctl.end()
+            _status["in_turn"] = False
+            island.set_state("idle")
+            audio.flush_stream(stream)
+
+
+def _point_turn(stream) -> None:
+    """Hold the key over something, ask, let go. Nothing said = he just says what it is."""
+    if games.wake_paused():
+        return
+    with _turn_lock:
+        _status["in_turn"] = True
+        turnctl.begin("point", stream)
+        try:
+            pointer.mark()
+            asked = pointer.hear(stream)
+            _conversation(stream, f"What is this I'm pointing at? {asked}".strip(), "point")
+        except turnctl.Cancelled:
+            print("[cancel] turn cancelled")
+            pointer.clear()
+        except Exception:
+            traceback.print_exc()
+        finally:
+            turnctl.end()
+            _status["in_turn"] = False
+            island.set_state("idle")
+            audio.flush_stream(stream)
+
+
+def _morning_turn(stream) -> None:
+    """The first time you sit down in the morning: he offers your routine and runs it unless you say not today."""
+    with _turn_lock:
+        _status["in_turn"] = True
+        turnctl.begin("morning", stream)
+        try:
+            print("[morning] offering the routine")
+            line = morning.go(lambda q: turnctl.ask_text(q, 5.0), lambda step: brain.process_command(step, _chained=True)[0])
+            if line:
+                _say(line, "")
+        except turnctl.Cancelled:
+            print("[morning] cancelled with Esc")
+        except Exception:
+            traceback.print_exc()
+        finally:
+            turnctl.end()
+            _status["in_turn"] = False
+            island.set_state("idle")
+            audio.flush_stream(stream)
+
+
 def run_voice_turn(stream, source: str, preset_text: str = "") -> None:
     with _turn_lock:
         _status["in_turn"] = True
@@ -194,44 +441,26 @@ def run_voice_turn(stream, source: str, preset_text: str = "") -> None:
         turnctl.begin(source, stream)
         t0 = time.time()
         try:
-            if preset_text:  # "Hey Ultron, open Chrome": the command came in the same breath as the wake phrase
-                print(f"[{datetime.now():%H:%M:%S}] Heard: {preset_text!r}")
-                reply = handle_text(preset_text, source)
-                for _ in range(int(config.FOLLOWUP_ROUNDS)):
-                    if turnctl.CANCEL.is_set() or not reply or not reply.rstrip().endswith("?"):
-                        break
-                    answer = turnctl.listen_for_followup(config.FOLLOWUP_SECONDS)
-                    print(f"[{datetime.now():%H:%M:%S}] Follow-up: {answer!r}")
-                    if not answer:
-                        break
-                    reply = handle_text(answer, source + "-followup")
-                return
-            wav = audio.record_command(stream)
-            if not wav:
-                activity.record_command(source=source, heard="", reply="", outcome="no_speech", tools=[],
-                                        latency_ms=int((time.time() - t0) * 1000), brain="")
-                return
-            if source == "wake" and not _is_owner_voice(wav):  # someone else's voice after "Hey Jarvis"
-                island.set_state("idle")
-                activity.record_command(source=source, heard="", reply="", outcome="not_owner", tools=[],
-                                        latency_ms=int((time.time() - t0) * 1000), brain="")
-                return
-            text = audio.transcribe(wav)
-            print(f"[{datetime.now():%H:%M:%S}] Heard: {text!r}")
+            text = preset_text  # "Hey Ultron, open Chrome": the command came in the same breath as the wake phrase
             if not text:
-                activity.record_command(source=source, heard="", reply="", outcome="not_understood", tools=[],
-                                        latency_ms=int((time.time() - t0) * 1000), brain="")
-                return
-            reply = handle_text(text, source)
-            # Jarvis asked something: listen for the answer without the wake word (a few rounds at most).
-            for _ in range(int(config.FOLLOWUP_ROUNDS)):
-                if turnctl.CANCEL.is_set() or not reply or not reply.rstrip().endswith("?"):
-                    break
-                answer = turnctl.listen_for_followup(config.FOLLOWUP_SECONDS)
-                print(f"[{datetime.now():%H:%M:%S}] Follow-up: {answer!r}")
-                if not answer:
-                    break
-                reply = handle_text(answer, source + "-followup")
+                wav = audio.record_command(stream)
+                if not wav:
+                    activity.record_command(source=source, heard="", reply="", outcome="no_speech", tools=[],
+                                            latency_ms=int((time.time() - t0) * 1000), brain="")
+                    return
+                if source == "wake" and not _is_owner_voice(wav):  # someone else's voice after "Hey Jarvis"
+                    island.set_state("idle")
+                    activity.record_command(source=source, heard="", reply="", outcome="not_owner", tools=[],
+                                            latency_ms=int((time.time() - t0) * 1000), brain="")
+                    return
+                text = _understand(stream, wav)
+                if not text:
+                    print(f"[mic] nothing to act on ({audio.LAST['ignored'] or 'no words'})")
+                    activity.record_command(source=source, heard="", reply=audio.LAST["ignored"], outcome="not_understood", tools=[],
+                                            latency_ms=int((time.time() - t0) * 1000), brain="")
+                    return
+            print(f"[{datetime.now():%H:%M:%S}] Heard: {text!r}")
+            _conversation(stream, text, source)
         except turnctl.Cancelled:
             print("[cancel] turn cancelled")
         except Exception as exc:
@@ -260,7 +489,7 @@ def _start_command_server() -> None:
             pass
 
         def do_POST(self):
-            if self.path not in ("/command", "/listen") or self.headers.get("X-Jarvis-Token") != token:
+            if self.path not in ("/command", "/listen", "/page") or self.headers.get("X-Jarvis-Token") != token:
                 self.send_error(403)
                 return
             try:
@@ -268,6 +497,20 @@ def _start_command_server() -> None:
                 text = str(body.get("text", "")).strip()[:2000]
             except ValueError:
                 self.send_error(400)
+                return
+            if self.path == "/page":  # the dashboard's Messages page, corrections and recap (page_api.py)
+                import page_api
+                try:
+                    out = page_api.handle(body, _turn_lock)
+                except Exception as exc:
+                    traceback.print_exc()
+                    out = {"ok": False, "message": f"That didn't work: {exc}"}
+                data = json.dumps(out, ensure_ascii=False, default=str).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
                 return
             if self.path == "/listen":  # voice training: stop reacting to "Hey Jarvis" for a while
                 seconds = max(0, min(int(body.get("seconds", 0)), 1800))
@@ -298,6 +541,7 @@ def _start_command_server() -> None:
                     finally:
                         turnctl.end()
                         _status["in_turn"] = False
+                        island.set_state("idle")  # a silent reply would leave it on "Thinking..."
                         done.set()
 
             threading.Thread(target=worker, daemon=True).start()
@@ -324,10 +568,59 @@ def _start_command_server() -> None:
 def _heartbeat_loop() -> None:
     while True:
         try:
+            import page_api
+            _status["unread"] = page_api.unread()
+            _status["waiting"] = page_api.waiting()
+            import discord_live
+            _status["live"] = bool(discord_live.running())
             activity.write_json_atomic(config.HEARTBEAT_FILE, {"pid": os.getpid(), "ts": time.time(), **_status})
         except Exception as exc:
             print(f"[heartbeat] {exc}")
         time.sleep(3)
+
+
+def _hang_watch() -> None:
+    """A turn that has been running for 90 seconds: write down where every thread is (hang.log), once per turn."""
+    import faulthandler
+    since, told = 0.0, False
+    while True:
+        time.sleep(5)
+        if not _status["in_turn"]:
+            since, told = 0.0, False
+        elif not since:
+            since = time.time()
+        elif not told and time.time() - since > 90:
+            told = True
+            print("[hang] this turn has taken over 90 seconds; details in hang.log")
+            try:
+                with open(config.APPDATA_DIR / "hang.log", "w", encoding="utf-8") as f:
+                    f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}\n")
+                    f.flush()
+                    faulthandler.dump_traceback(file=f, all_threads=True)
+            except OSError:
+                pass
+
+
+def _start_features() -> None:
+    import headsup
+    import livenotes
+    import local_api
+    import planner
+    import schedules
+    import screenlog
+    import watch_together
+    planner.start_background()
+    schedules.start_background(_run_schedule)
+    import focus_guard
+    focus_guard.start_background()  # only does something while you asked him to keep you off a site
+    morning.start_background()
+    inbox.start_background()
+    headsup.start_background()
+    screenlog.start_background()
+    watch_together.start_background()
+    local_api.start_background(lambda text: _unattended(text, "api"))
+    threading.Thread(target=livenotes.recover, daemon=True, name="notes-recover").start()
+    threading.Thread(target=_hang_watch, daemon=True, name="hang-watch").start()
 
 
 def _write_manifest() -> None:
@@ -449,6 +742,8 @@ def voice_mode() -> None:
         oww = _load_wake_model()
         _status["wake_phrase"] = "Hey Jarvis"
     _start_hotkey()
+    holdtype.start()
+    pointer.start()
     print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {'Ultron' if ultron else 'Jarvis'} online - say '{_status['wake_phrase']}' or press {config.HOTKEY.upper()}.")
 
     while True:  # survive audio-device hiccups (headset unplugged etc.)
@@ -479,15 +774,42 @@ def voice_mode() -> None:
                         oww.reset()
                         continue
 
-                    if winutils.is_foreground_fullscreen():
+                    typing_key = holdtype.take()  # the hold-to-talk key went down
+                    if typing_key:
+                        _type_turn(stream)
+                        oww.reset()
+                        continue
+
+                    if pointer.take():  # the ask-about-this key went down
+                        _point_turn(stream)
+                        oww.reset()
+                        continue
+                    if morning.take():
+                        _morning_turn(stream)
+                        oww.reset()
+                        continue
+
+                    if games.wake_paused():
+                        batch = inbox.take_ready() if inbox.in_games() else None
+                        if batch:
+                            _inbox_turn(stream, batch)
+                            continue
                         if not _status["wake_paused"]:
-                            print("[wake] fullscreen app detected - wake word paused (hotkey still active)")
+                            print("[wake] game detected - wake word paused (hotkey still active)")
                             _status["wake_paused"] = True
                         continue
                     if _status["wake_paused"]:
                         print("[wake] wake word resumed")
                         _status["wake_paused"] = False
                         oww.reset()
+
+                    batch = inbox.take_ready()  # instant when nothing is waiting
+                    if batch:
+                        _inbox_turn(stream, batch)
+                        if uw is not None:
+                            uw.reset()
+                        oww.reset()
+                        continue
 
                     if uw is not None:
                         hit = uw.feed(chunk, audio.chunk_rms(chunk))
@@ -536,6 +858,8 @@ def main() -> None:
     threading.Thread(target=_heartbeat_loop, daemon=True).start()
     import group_chat
     group_chat.start_background()
+    import discord_live
+    discord_live.LOCK = _turn_lock
     import telegram_bot
     telegram_bot.start_background(_remote_command)
     import announce
@@ -546,6 +870,7 @@ def main() -> None:
     monitors.start_background()
     semindex.start_background()
     briefing.start_background()
+    _start_features()
     try:
         if "--text" in sys.argv:
             text_mode()

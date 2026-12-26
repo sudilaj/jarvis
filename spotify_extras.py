@@ -68,7 +68,9 @@ def _click(hwnd, e, right=False):
 
 def _esc():
     import uiautomation as auto
-    auto.SendKeys("{Esc}")
+    import turnctl
+    with turnctl.own_esc():
+        auto.SendKeys("{Esc}")
     time.sleep(0.2)
 
 

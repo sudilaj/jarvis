@@ -72,7 +72,7 @@ def _controls(hwnd) -> list:
 def _focus(hwnd) -> None:
     """Bring the client forward. Windows often refuses a background program, so share input state and tap Alt."""
     u, k = ctypes.windll.user32, ctypes.windll.kernel32
-    for _ in range(5):
+    for _ in range(12):  # the client restarts itself while signing in
         if winutils.user32.GetForegroundWindow() == hwnd:
             return
         me, fg = k.GetCurrentThreadId(), u.GetWindowThreadProcessId(wintypes.HWND(u.GetForegroundWindow()), None)

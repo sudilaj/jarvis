@@ -106,8 +106,11 @@ def _write_scope(p: Path) -> str | None:
         sandbox.assert_inside_jarvis(p)
         return ""
     except sandbox.SandboxViolation:
-        return (f"I may only write inside C:\\Jarvis, so {p.name or p} is off limits, Sir. I can use my Notes or Projects folder, "
-                "or you can allow your own folders on the Self-Review page.")
+        return (f"{REFUSED} I'm only allowed to change files in my Notes and Projects folders, not in {p.name or p}. "
+                "You can switch that on: Self-Review page, let voice file tools also work in your own folders.")
+
+
+REFUSED = "My own safety setting stops me."  # brain.py says this as it is: the AI had blamed "Windows security"
 
 
 def ensure_folder(p: Path) -> str:
@@ -133,7 +136,7 @@ def ensure_folder(p: Path) -> str:
 
 
 def _spoken_name(name: str) -> str:
-    """'Friend3 dot txt' -> 'Friend3.txt'; default extension .txt."""
+    """'friend3 dot txt' -> 'friend3.txt'; default extension .txt."""
     n = re.sub(r"\s+dot\s+", ".", name.strip().strip('"'), flags=re.I)
     n = re.sub(r'[<>:"/\\|?*]', "", n).strip(" .")
     return n
@@ -222,6 +225,33 @@ def _read_text(p: Path, limit: int = 60000) -> str:
 
 _STOP = {"the", "a", "an", "my", "file", "document", "that", "which", "with", "about", "of", "in", "on", "for", "and",
          "has", "is", "it", "from", "to", "find", "open", "where", "i", "me", "show", "one", "doc"}
+
+
+def find_best(description: str):
+    """The one file on Desktop, Documents or Downloads whose NAME clearly matches, else None. Newest wins between equals."""
+    words = [w for w in re.findall(r"[a-z0-9]+", description.lower()) if w not in _STOP and len(w) > 1]
+    exts = set()
+    for w in list(words):
+        if w.rstrip("s") in KIND_WORDS:
+            exts |= KIND_WORDS[w.rstrip("s")]
+            words.remove(w)
+    if not words:
+        return None
+    hits, end = [], time.time() + 6
+    for root in (KNOWN["desktop"], KNOWN["documents"], KNOWN["downloads"]):
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in ("node_modules", "venv", "__pycache__", "AppData")]
+            if time.time() > end:
+                break
+            for fn in filenames:
+                p = Path(dirpath) / fn
+                if (not exts or p.suffix.lower() in exts) and all(w in p.stem.lower() for w in words):
+                    hits.append(p)
+    names = {p.stem.lower() for p in hits}
+    if not hits or len(names) > 1 and not any(p.stem.lower() == " ".join(words) for p in hits):
+        return None
+    exact = [p for p in hits if p.stem.lower() == " ".join(words)] or hits
+    return max(exact, key=lambda p: p.stat().st_mtime)
 
 
 def find_file(description: str, folder: str = "", open_it: bool = True) -> str:
@@ -339,39 +369,104 @@ def sort_folder_by_type(folder: str = "downloads") -> str:
     return f"Sorted {total} files in {d.name} into {len(plan)} folders. Say 'undo that' to put them back."
 
 
-def gather_files(kind: str, source: str = "downloads", destination: str = "") -> str:
-    """Move all loose files of one kind (e.g. PDFs, screenshots, installers, or files whose name has a word) into one folder.
+_MONTHS = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"))}
+_MONTH = r"(?P<mon>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+_DAY_FORMS = [re.compile(x, re.I) for x in (
+    r"(?<!\d)(?P<y>20\d\d)[-_. ]?(?P<m>0[1-9]|1[0-2])[-_. ]?(?P<d>0[1-9]|[12]\d|3[01])(?!\d)",
+    r"\b" + _MONTH + r"\.?\s+(?:the\s+)?(?P<d>\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(?P<y>20\d\d))?",
+    r"\b(?P<d>\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MONTH + r"\b(?:,?\s+(?P<y>20\d\d))?")]
+
+
+def day_in(text: str):
+    """(date in the text or None, the text without it). "December 22nd", "22 Dec 2026", "2026-12-22", "20261222", "yesterday"."""
+    from datetime import date, timedelta
+    today = date.today()
+    m = re.search(r"\b(today|yesterday)\b", text or "", re.I)
+    if m:
+        return today - timedelta(days=m.group(1).lower() == "yesterday"), text[:m.start()] + " " + text[m.end():]
+    for form in _DAY_FORMS:
+        m = form.search(text or "")
+        if m:
+            g = m.groupdict()
+            try:
+                month = int(g["m"]) if g.get("m") else _MONTHS[g["mon"].lower()[:3]]
+                d = date(int(g["y"] or today.year), month, int(g["d"]))
+                if not g["y"] and d > today:
+                    d = d.replace(year=d.year - 1)
+                return d, text[:m.start()] + " " + text[m.end():]
+            except ValueError:
+                continue
+    return None, text
+
+
+def _from_day(p: Path, day) -> bool:
+    """The date in the file's name decides; without one, the day it was last saved."""
+    from datetime import date
+    named = day_in(p.stem)[0] if re.search(r"\d", p.stem) and not re.search(r"\b(?:today|yesterday)\b", p.stem, re.I) else None
+    return named == day if named else date.fromtimestamp(p.stat().st_mtime) == day
+
+
+def gather_files(kind: str, source: str = "downloads", destination: str = "", day: str = "") -> str:
+    """Move all loose files of one kind (e.g. PDFs, screenshots, installers, or files whose name has a word) into one folder,
+    if wanted only those from one day ("the videos I made on the 22nd of December").
 
     Args:
-        kind: What to gather: "pdf", "images", "screenshots", "installers", "word documents", or a word in the file names.
-        source: Folder to gather from (default downloads).
+        kind: What to gather: "videos", "pdf", "images", "screenshots", "installers", "word documents", or a word in the file names. Never put a date here.
+        source: Folder to gather from (default downloads). Only change it if the user named a folder.
         destination: Folder to move them into. Default: an existing folder matching the kind, else a new one named after it.
+        day: Only files from this day, as the user said it: "22 December", "yesterday". It is checked against the file name and the date it was saved.
     """
     import turnctl
     src = resolve_folder(source)
     if not src.is_dir():
         return f"I can't find {source}, Sir."
+    when, _ = day_in(day)
+    if day.strip() and not when:
+        return f"I didn't understand which day {day} is, so I moved nothing. Say it like 22 December."
+    if not when:
+        when, kind = day_in(kind)
     words = [w.rstrip("s") for w in re.findall(r"[a-z0-9]+", kind.lower())
              if w not in ("all", "the", "my", "loose", "random", "stray", "file", "files", "of")]
     exts = set().union(*(KIND_WORDS.get(w, set()) for w in words)) if words else set()
     name_words = [w for w in words if w not in KIND_WORDS]
-    files = [p for p in _loose_files(src)
-             if (exts and p.suffix.lower() in exts and not name_words)
-             or (name_words and all(w in p.name.lower() for w in name_words) and (not exts or p.suffix.lower() in exts))]
-    if not files:
-        return f"No loose {kind} files in {src.name}, Sir."
+
+    def wanted(folder: Path) -> list[Path]:
+        out = []
+        for p in _loose_files(folder):
+            if when and not _from_day(p, when):
+                continue
+            if exts and p.suffix.lower() not in exts or name_words and not all(w in p.name.lower() for w in name_words):
+                continue
+            if exts or name_words or when:
+                out.append(p)
+        return out
+
+    label = " ".join(kind.split()) or "files"
+    on = f" from {when.day} {when:%B}" if when else ""
+    files = wanted(src)
+    if not files:  # "my videos" are often in Downloads: look in your other folders before saying there are none
+        others = {}
+        for k in ("downloads", "desktop", "videos", "pictures", "documents"):
+            d = KNOWN[k]
+            if d.is_dir() and d != src and d not in others and (hit := wanted(d)):
+                others[d] = hit
+        if len(others) > 1:
+            return f"There are no {label}{on} in {src.name}, but there are in " + " and ".join(f"{d.name} ({len(f)})" for d, f in others.items()) + ". Which folder?"
+        if not others:
+            return f"I found no {label}{on} in {src.name}, or loose in your other folders."
+        src, files = next(iter(others.items()))
     if destination:
         dest = resolve_folder(destination) if (os.sep in destination or destination.lower() in KNOWN) else src / _spoken_name(destination)
     else:
         guess = (words[0] if words else kind).lower()
         existing = [c for c in src.iterdir() if c.is_dir() and guess[:4] in c.name.lower()]
-        dest = existing[0] if existing else src / (kind.strip().title() or "Gathered")
+        dest = src / f"{label.title()}{on}" if when else existing[0] if existing else src / (kind.strip().title() or "Gathered")
     for d in (src, dest.parent):
         why = ensure_folder(d)
         if why:
             return why
-    examples = ", ".join(p.stem[:25] for p in files[:2])
-    if not turnctl.ask_yes_no(f"Move {len(files)} files, like {examples}, into {dest.name}?"):
+    examples = " and ".join(p.stem[:25] for p in sorted(files, key=lambda p: len(p.stem))[:2])
+    if not turnctl.ask_yes_no(f"Move {len(files)} {'files' if name_words or not exts else label}{on} from {src.name}, like {examples}, into {dest.name}?"):
         return "Okay, nothing moved."
     made = []
     if not dest.exists():

@@ -83,10 +83,67 @@ def _set(stage: str) -> None:
     print(f"[research] {stage}")
 
 
-def run(topic: str, announce: bool = True) -> dict:
-    """The whole job (blocking). Returns {"summary", "path"} or raises cloud.Unavailable."""
+def wikipedia(topic: str, n: int = 2) -> list[dict]:
+    d = json.loads(_get("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
+        {"action": "query", "generator": "search", "gsrsearch": topic, "gsrlimit": n, "prop": "extracts|info", "explaintext": 1,
+         "exlimit": n, "inprop": "url", "exintro": 0, "format": "json"})) or "{}")
+    pages = (d.get("query") or {}).get("pages") or {}
+    return [{"title": p["title"] + " (Wikipedia)", "url": p.get("fullurl", ""), "snippet": "", "text": p.get("extract", "")[:PAGE_CHARS]}
+            for p in pages.values() if p.get("extract") and p.get("fullurl")]
+
+
+_BAD_URL = re.compile(r"\.(?:pdf|jpe?g|png|mp4|zip)$|/go/v\d+/|/(?:redirect|click|aclk)\b|//(?:www\.)?(?:pinterest|facebook|instagram|tiktok)\.", re.I)
+
+
+def _on_topic(h: dict, topic: str) -> bool:
+    words = {w for w in re.findall(r"[a-z0-9]{4,}", topic.lower())} - {"what", "which", "best", "compare", "about", "with", "from", "research"}
+    return not words or any(w[:6] in (h["title"] + " " + h["snippet"] + " " + h["url"]).lower() for w in words)
+
+
+def cited_only(body: str, sources: list) -> tuple[str, list]:
+    """Keep only the sources that are really cited, numbered in the order they're first used."""
+    order: list[int] = []
+    for grp in re.findall(r"\[(\d+(?:\s*,\s*\d+)*)\]", body):
+        for n in map(int, re.split(r"\s*,\s*", grp)):
+            if 1 <= n <= len(sources) and n not in order:
+                order.append(n)
+    if not order:
+        return body, sources
+    new = {n: i + 1 for i, n in enumerate(order)}
+
+    def swap(m):
+        ns = [new[int(x)] for x in re.split(r"\s*,\s*", m.group(1)) if int(x) in new]
+        return f"[{', '.join(map(str, ns))}]" if ns else ""
+    return re.sub(r"\[(\d+(?:\s*,\s*\d+)*)\]", swap, body), [sources[n - 1] for n in order]
+
+
+def _read(h: dict) -> str:
+    text = _safe(page_text, h["url"])
+    if text:
+        import hud_feed
+        hud_feed.source(h["url"])  # one dot flying into the core
+    return text or h["snippet"]
+
+
+def gather(topic: str, queries: list[str], skip: set, n: int) -> list[tuple[dict, str]]:
+    """Search in parallel, take results in turn from each search, read up to n pages."""
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(lambda q: _safe(search, q), queries))
+    hits = []
+    for res in zip(*[r + [None] * (6 - len(r)) for r in results]):  # interleave: best result of each search first
+        for h in res:
+            if h and h["url"] not in skip and not _BAD_URL.search(h["url"]) and _on_topic(h, topic):
+                skip.add(h["url"])
+                hits.append(h)
+    with ThreadPoolExecutor(5) as pool:
+        texts = list(pool.map(_read, hits[:n]))
+    good = [(h, t) for h, t in zip(hits, texts) if len(t) > 200]
+    return good or [(h, h["snippet"]) for h in hits[:n] if h["snippet"]]
+
+
+def collect(topic: str, deep: bool = False) -> tuple[list[tuple[dict, str]], str]:
+    """(sources with their text, what a great answer covers). Two rounds: search, then once more for the gaps."""
     import cloud
-    _job.update(topic=topic, stop=False, t=time.time())
     _set("planning")
     plan = cloud.ask_json(
         f"Today is {datetime.now():%d %B %Y}. Plan web research on: {topic}\n"
@@ -94,20 +151,37 @@ def run(topic: str, announce: bool = True) -> dict:
         kind="research")
     queries = [q for q in (plan.get("queries") or [])[:6] if isinstance(q, str)] or [topic]
     _set(f"searching ({len(queries)} searches)")
-    with ThreadPoolExecutor(4) as pool:
-        results = list(pool.map(lambda q: _safe(search, q), queries))
-    seen, hits = set(), []
-    for res in zip(*[r + [None] * (6 - len(r)) for r in results]):  # interleave: best result of each search first
-        for h in res:
-            if h and h["url"] not in seen and not re.search(r"\.(pdf|jpg|png|mp4|zip)$", h["url"], re.I):
-                seen.add(h["url"])
-                hits.append(h)
+    seen: set = set()
+    most = 30 if deep else 12
+    sources = gather(topic, queries, seen, most - 4)
+    for w in _safe(wikipedia, topic):
+        if w["url"] not in seen:
+            seen.add(w["url"])
+            sources.append((w, w["text"]))
+            import hud_feed
+            hud_feed.source(w["url"])
     if _job["stop"]:
         raise RuntimeError("stopped")
-    _set(f"reading {min(len(hits), MAX_PAGES)} pages")
-    with ThreadPoolExecutor(5) as pool:
-        texts = list(pool.map(lambda h: _safe(page_text, h["url"]) or h["snippet"], hits[:MAX_PAGES]))
-    sources = [(h, t) for h, t in zip(hits, texts) if len(t) > 200] or [(h, h["snippet"]) for h in hits[:MAX_PAGES]]
+    try:
+        _set("looking for gaps")
+        gaps = cloud.ask_json(
+            f"Research topic: {topic}\nGoal: {plan.get('focus', '')}\nWe already have:\n" +
+            "\n".join(f"- {h['title']}: {t[:300]}" for h, t in sources) +
+            '\nWhat important part is still missing? Reply JSON: {"queries": [0 to 3 short search queries, empty if nothing is missing]}', kind="research")
+        more = [q for q in (gaps.get("queries") or [])[:3] if isinstance(q, str)]
+        if more:
+            _set(f"searching again ({len(more)} gaps)")
+            sources += gather(topic, more, seen, most - len(sources))
+    except Exception as exc:
+        print(f"[research] second round skipped: {str(exc)[:100]}")
+    return sources[:most], plan.get("focus", "")
+
+
+def run(topic: str, announce: bool = True) -> dict:
+    """The whole job (blocking). Returns {"summary", "path"} or raises cloud.Unavailable."""
+    import cloud
+    _job.update(topic=topic, stop=False, t=time.time())
+    sources, focus = collect(topic, deep=bool(re.search(r"\b(?:deep\s+dive|in\s+depth|thorough)", topic, re.I)))
     if not sources:
         raise RuntimeError("no pages could be read")
     if _job["stop"]:
@@ -115,7 +189,7 @@ def run(topic: str, announce: bool = True) -> dict:
     _set("writing the report")
     block = "\n\n".join(f"[{i + 1}] {h['title']} ({h['url']})\n{t}" for i, (h, t) in enumerate(sources))
     report = cloud.ask(
-        f"Today is {datetime.now():%d %B %Y}. Write a research report on: {topic}\nGoal: {plan.get('focus', '')}\n\n"
+        f"Today is {datetime.now():%d %B %Y}. Write a research report on: {topic}\nGoal: {focus}\n\n"
         f"SOURCES:\n{block}\n\nRules: use ONLY these sources; cite claims with [n]; markdown with short sections, a "
         "comparison table if useful, and a 'Bottom line' section. Note disagreements and anything you couldn't confirm. "
         "Start with exactly one line: 'SUMMARY: <2-3 plain spoken sentences with the main answer>'.",
@@ -124,6 +198,7 @@ def run(topic: str, announce: bool = True) -> dict:
     summary = m.group(1).strip() if m else re.sub(r"[#*|\[\]0-9]", "", report)[:300]
     summary = re.sub(r"\s*\[\d+(?:\s*[,-]\s*\d+)*\]", "", summary).strip()  # citations aren't spoken
     body = report[m.end():].strip() if m else report
+    body, sources = cited_only(body, sources)
     refs = "\n".join(f"{i + 1}. [{h['title']}]({h['url']})" for i, (h, _) in enumerate(sources))
     md = f"# {topic}\n\n*{datetime.now():%d %B %Y %H:%M}*\n\n**Summary:** {summary}\n\n{body}\n\n## Sources\n{refs}\n"
     DIR.mkdir(parents=True, exist_ok=True)

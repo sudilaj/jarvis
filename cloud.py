@@ -19,12 +19,52 @@ class Unavailable(Exception):
 _client = None
 
 
+import threading  # noqa: E402
+_client_lock = threading.Lock()
+
+
 def _gemini():
+    with _client_lock:  # two threads at once made two clients, and the dropped one closed under a request
+        return _make_client()
+
+
+def _make_client():
     global _client
     if _client is None:
         from google import genai
         _client = genai.Client(api_key=config.GEMINI_API_KEY)
     return _client
+
+
+def _first_model(prompt, cfg):
+    """One model after the other (no racing: nobody is waiting, and every request counts against the free quota)."""
+    import time
+    import gemini_models
+    last = None
+    for model in gemini_models.order():
+        t0 = time.time()
+        try:
+            r = _gemini().models.generate_content(model=model, contents=prompt, config=cfg)
+            gemini_models.note_ok(model, time.time() - t0)
+            return r
+        except Exception as exc:
+            gemini_models.note_error(model, exc)
+            last = exc
+    raise last
+
+
+def _somebody_waits(prompt, cfg):
+    """The user is waiting: a second model joins when the first is slow, Esc works, and it ends after a minute (requests can hang for minutes)."""
+    import time
+    import gemini_models
+    import turnctl
+    end = time.time() + 60
+
+    def check() -> None:
+        turnctl.checkpoint()
+        if time.time() > end:
+            raise TimeoutError("Google didn't answer within a minute")
+    return gemini_models.generate(_gemini(), prompt, cfg, check=check)
 
 
 def budget_left() -> int:
@@ -52,7 +92,7 @@ def ask(prompt: str, *, kind: str, json_mode: bool = False, max_tokens: int = 0,
                                           **({"system_instruction": system} if system else {}))
         try:
             with stats.label(kind):
-                r = _gemini().models.generate_content(model=config.GEMINI_MODEL, contents=prompt, config=cfg)
+                r = (_first_model if background else _somebody_waits)(prompt, cfg)
             return (r.text or "").strip()
         except Exception as exc:
             if gemini_quota.note_error(exc):

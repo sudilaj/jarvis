@@ -161,9 +161,10 @@ def _decorate(window, api: Api) -> None:
 
 
 def main() -> None:
-    # Own taskbar identity (not grouped under "Python"), and keep the window off the gaming graphics card.
+    # Own taskbar identity (not grouped under "Python"), and draw the window on the NVIDIA card (the user's choice, 25 Dec 2026;
+    # --force_low_power_gpu puts it back on the built-in chip). The page stops drawing while a game is in front.
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Jarvis.Assistant")
-    os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--force_low_power_gpu"
+    os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--force_high_performance_gpu --autoplay-policy=no-user-gesture-required"  # the second: the HUD's own quiet sounds
 
     existing = _find_existing_window()
     if existing:

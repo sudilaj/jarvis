@@ -1,15 +1,18 @@
 """Reasoning: Gemini (primary, cloud, 0 VRAM) with Ollama qwen2.5:3b offline fallback. Both use the same tools."""
+import file_tools
 import re
 import time
 from collections import deque
 from datetime import datetime
 
 import config
+import hud_feed
 import island
 import memory
 import turnctl
 import vision
-from tools import PLUGIN_PROMPTS, TOOL_MAP, TOOLS, TURN_LOG
+import tools as toolbox
+from tools import PLUGIN_PROMPTS, TOOL_MAP, TURN_LOG
 
 LAST_BRAIN = ""  # "gemini" | "ollama" | "" - read by jarvis.py for the activity log
 
@@ -83,7 +86,8 @@ X" -> forward_message(original_recipient=Y, to=X): the exact same text, never a 
 
 FILES: create_file / create_folder (any word order: "notes.txt in downloads, make it"); find_file finds a file by
 name OR by what's inside it ("open the excel with the tea prices"); sort_folder_by_type ("arrange my downloads by
-type"); gather_files ("move all the loose PDFs in downloads into my PDF folder"); "undo that" after a sort/gather ->
+type"); gather_files ("move all the loose PDFs in downloads into my PDF folder"; "put the videos I made on the 22nd of
+December in one folder" -> kind="videos", day="22 December", leave source empty unless a folder was named); "undo that" after a sort/gather ->
 undo_file_move; delete_file only when the user clearly asks to delete (it goes to the Recycle Bin).
 
 INSIDE APPS: anything done inside an app that no other tool covers (go to a Discord server or text channel,
@@ -96,10 +100,11 @@ replying", "reply to them", "talk in the group" -> reply_in_chat(chat="", app=""
 about what to say, e.g. "be nice">, reply_to_each=true for "reply to everything/everyone/separately"). Leave chat AND
 app EMPTY so it replies in whatever chat is open on screen - Discord or WhatsApp, whichever is in front. Only fill
 app when the user names the app ("on Discord", "on WhatsApp"), and chat only when they name a chat; "the group" ->
-chat="the group". Never open a different chat or a DM on your own. After it runs, just say briefly that you replied -
+chat="the group". Never open a different chat or a DM on your own. On Discord it keeps replying until the user presses
+Backspace, so call it once and say what it returned. After it runs, just say briefly that you replied -
 never read the replies back. Never do_on_screen, read_screen or read_entire_page for these, and never answer
 "right away" without calling the tool.
-"Stay active / keep talking / hang out in the group" -> start_group_chat(chat, app) (keeps replying every few minutes
+"Stay active / keep talking / hang out in the group" -> start_group_chat(chat, app), chat empty unless named (keeps replying every few minutes
 on its own). "Stop talking in the group", "go quiet" -> stop_group_chat.
 
 AUDIO OUTPUT: "switch audio/sound/speaker to X" -> set_audio_output(device_name=X) (e.g. "laptop speaker", "headphones",
@@ -136,8 +141,8 @@ Speak the answer yourself in 1-3 sentences; don't read out the source list unles
 for questions unless the user asks you to open something."""
 
 
-LAB_RULES = """MESSAGING APPS: a WhatsApp message to a person -> do_on_screen(task="send a message to <exact WhatsApp chat name> on
-WhatsApp saying <text>", app="whatsapp"). Never use_connection for WhatsApp/Discord. "her"/"him"/"my girlfriend" mean the
+LAB_RULES = """MESSAGING APPS: a WhatsApp message to a person or group -> send_whatsapp_message(recipient, message): it checks that the
+right chat is open. Never do_on_screen or use_connection for WhatsApp/Discord messages. "her"/"him"/"my girlfriend" mean the
 person the user named earlier in this conversation, on the app they named; if you can't tell who, ask. Never pass a
 pronoun as a Discord recipient.
 RESEARCH: "research X", "look into X properly", "write me a report on X", "compare X and Y in depth" ->
@@ -150,6 +155,8 @@ search_files_by_meaning (then open_file with the path if they want it open). Que
 documents ("what did my lease say about...") -> ask_files.
 GOOGLE: "any new emails?" -> check_email; "what's on today/tomorrow" -> check_calendar (both read only).
 "Good morning" / "brief me" -> morning_briefing.
+OPENING: if open_app can't find something and it isn't a website you know, open_website a Google search for it. Never open something else instead.
+"Forget that / forget what I said about X" -> forget_memory.
 SELF-REVIEW: every night you audit your own code and instructions. "What did you find overnight" / "any improvements" /
 "tell me about proposal 3" -> self_review_report; "audit yourself" / "review yourself" -> start_self_review. Report only what
 the tool returns, never invent findings. You can't approve, apply or undo a proposal and must never say you did: the user
@@ -224,6 +231,11 @@ def _tone(user_text: str) -> str:
     return HUMOR_GUIDE[level] + ("\n" + HUMOR_STRAIGHT if level in ("dry", "sarcastic", "ultron") else "")
 
 
+def _context(user_text: str) -> str:
+    """The request plus the last two exchanges: decides which tool groups the AI gets to see."""
+    return " ".join([user_text] + [f"{u} {a}" for u, a in _recent()[-2:]])
+
+
 def _system_prompt(user_text: str = "") -> str:
     knowledge = memory.load_knowledge_base()
     now = datetime.now().strftime("%A %d %B %Y, %H:%M")
@@ -271,6 +283,9 @@ def _system_prompt(user_text: str = "") -> str:
     if nf:
         prompt += "\n\nSAVED NETFLIX PROFILES (for open_netflix): " + ", ".join(nf)
     prompt += "\n\n" + LAB_RULES
+    extra = toolbox.rules_for(_context(user_text))
+    if extra:
+        prompt += "\n" + extra
     try:
         import mcp_client
         conns = mcp_client.names()
@@ -315,7 +330,7 @@ def _ask_gemini(user_text: str, system_prompt: str) -> str:
 
     cfg = types.GenerateContentConfig(
         system_instruction=system_prompt,
-        tools=TOOLS,
+        tools=toolbox.for_request(_context(user_text)),
         # Tools are run here, not inside the SDK, so a slow request can be raced by a duplicate
         # without ever running a tool twice.
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
@@ -328,9 +343,11 @@ def _ask_gemini(user_text: str, system_prompt: str) -> str:
     for round_no in range(config.MAX_TOOL_ROUNDS):
         speaker = _STREAM["sp"] if round_no == 0 and _STREAM["ok"] and _stream_eligible(user_text) else None
         if speaker is not None:
-            content = _generate_streamed(client, contents, cfg, speaker)
+            with hud_feed.step("ai", "Gemini"):
+                content = _generate_streamed(client, contents, cfg, speaker)
         else:
-            response = _generate_hedged(client, contents, cfg)
+            with hud_feed.step("ai", "Gemini"):
+                response = _generate_hedged(client, contents, cfg)
             content = response.candidates[0].content if response.candidates else None
         parts = (content.parts if content else None) or []
         calls = [p.function_call for p in parts if p.function_call]
@@ -397,12 +414,17 @@ def _generate_streamed(client, contents, cfg, speaker):
     t0 = time.time()
     sent = [0]
 
+    import gemini_models
+    models = gemini_models.order()
+
     def run(n):
+        model = models[(n - 1) % len(models)]
         try:
-            for chunk in client.models.generate_content_stream(model=config.GEMINI_MODEL, contents=snapshot, config=cfg):
+            for chunk in client.models.generate_content_stream(model=model, contents=snapshot, config=cfg):
                 q.put((n, chunk))
             q.put((n, None))
         except Exception as exc:
+            gemini_models.note_error(model, exc)
             q.put((n, exc))
 
     def launch():
@@ -448,63 +470,15 @@ def _generate_streamed(client, contents, cfg, speaker):
     return types.Content(role="model", parts=parts)
 
 
-# Gemini's response time swings from ~1 s to ~15 s for the very same request (server-side queueing).
-# If an answer hasn't arrived after HEDGE_AFTER seconds, send an identical request in parallel and take
-# whichever finishes first. Only model calls are duplicated, never tool calls.
-# Every hedge counts against the free tier's 500 requests/day (they were ~37% of all calls), so only one
-# duplicate is sent, and only after 4 s.
-HEDGE_AFTER = (4.0,)
+# Gemini's response time swings from ~1 s to ~15 s for the very same request. After HEDGE_AFTER seconds the NEXT model is
+# asked as well (gemini_models.py) and the first answer wins. Only model calls are raced, never tool calls.
+HEDGE_AFTER = (2.5,)
 _pool = None
 
 
 def _generate_hedged(client, contents, cfg):
-    import concurrent.futures as cf
-    global _pool
-    if _pool is None:
-        _pool = cf.ThreadPoolExecutor(max_workers=6, thread_name_prefix="gemini")
-    import time
-    snapshot = list(contents)
-    t0 = time.time()
-    sent = [0]
-
-    def call():
-        sent[0] += 1
-        n = sent[0]
-        r = client.models.generate_content(model=config.GEMINI_MODEL, contents=snapshot, config=cfg)
-        print(f"[gemini] request {n} answered after {time.time() - t0:.1f}s")
-        return r
-
-    def wait_any(futs, timeout):
-        """cf.wait(FIRST_COMPLETED) that also stops when Esc is pressed."""
-        end = None if timeout is None else time.time() + timeout
-        while True:
-            turnctl.checkpoint()
-            step = 0.1 if end is None else max(0.0, min(0.1, end - time.time()))
-            done, rest = cf.wait(futs, timeout=step, return_when=cf.FIRST_COMPLETED)
-            if done or (end is not None and time.time() >= end):
-                return done, rest
-
-    pending = {_pool.submit(call)}
-    errors = []
-    for wait_s in (*HEDGE_AFTER, None):
-        done, _ = wait_any(pending, wait_s)
-        while done:
-            fut = done.pop()
-            pending.discard(fut)
-            if fut.exception() is None:
-                return fut.result()
-            errors.append(fut.exception())
-        if wait_s is not None:
-            pending.add(_pool.submit(call))
-        elif not pending:
-            break
-    while pending:  # all hedges sent; wait for the first success
-        done, pending = wait_any(pending, None)
-        for fut in done:
-            if fut.exception() is None:
-                return fut.result()
-            errors.append(fut.exception())
-    raise errors[-1]
+    import gemini_models
+    return gemini_models.generate(client, list(contents), cfg, check=turnctl.checkpoint)
 
 
 # ---------------------------------------------------------------------------
@@ -520,9 +494,14 @@ def _ollama_hardware_options() -> dict:
 
 
 def _ask_ollama(user_text: str, system_prompt: str, only: tuple = ()) -> str:
+    with hud_feed.step("ai", "Offline brain"):
+        return _ollama_answer(user_text, system_prompt, only)
+
+
+def _ollama_answer(user_text: str, system_prompt: str, only: tuple = ()) -> str:
     """only: names of the tools it may use (empty = all of them)."""
     import ollama
-    tools = [t for t in TOOLS if not only or t.__name__ in only]
+    tools = [t for t in (toolbox.TOOLS if only else toolbox.for_request(user_text)) if not only or t.__name__ in only]
 
     messages = [{"role": "system", "content": system_prompt}]
     for u, a in _recent():
@@ -644,6 +623,25 @@ _VALO = re.compile(r"^(?:hey\s+)?(?:jarvis[\s,.!]+)?(?:(?:can|could|will)\s+you\
 _NETFLIX = re.compile(r"^(?:hey\s+)?(?:jarvis[\s,.!]+)?(?:(?:can|could|will)\s+you\s+)?(?:please\s+)?(?:open|launch|start|put\s+on|load)"
                       r"(?:\s+up)?\s+(?:netflix|net\s?flix)(?:\s+(?:on|in|with|as|using|for)\s+(?:my\s+|the\s+)?(?P<prof>.+?)"
                       r"(?:'?s)?(?:\s+profile)?)?(?:\s+please)?[.!?]*$", re.I)
+_RIOT_WORD = re.compile(r"\b(?:v[ao]l\w*|vav\w*|alaran|riot|weather)\b", re.I)
+
+
+def _riot_login(t: str) -> str:
+    """ "Login to night owl on weather and": speech-to-text hears Valorant as weather, but the saved account's name is in there."""
+    if len(t.split()) > 11 or re.search(r"\b(?:don'?t|netflix|discord|spotify|google|whatsapp|what|how|why|did|which)\b", t, re.I):
+        return ""
+    login = re.search(r"\b(?:log\s?in|sign\s?in)(?:to)?\b", t, re.I)
+    if not (login or re.search(r"\b(?:open|launch|start|play|run)\b", t, re.I)) or not _RIOT_WORD.search(t):
+        return ""
+    try:
+        import riot_store
+        flat = re.sub(r"[^a-z0-9]", "", t.lower())
+        hits = [n for n in riot_store.names() if len(re.sub(r"[^a-z0-9]", "", n.lower())) >= 5 and re.sub(r"[^a-z0-9]", "", n.lower()) in flat]
+    except Exception:
+        return ""
+    return hits[0] if len(hits) == 1 else ""
+
+
 _VIDEO = re.compile(r"^(?:hey\s+)?(?:jarvis[\s,.!]+)?(?:(?:can|could|will)\s+you\s+)?(?:please\s+)?(?P<verb>un-?pause|resume|play|pause)\s+"
                     r"(?:the|my|this|that)\s+(?:youtube\s+)?video(?:\s+on\s+youtube)?(?:\s+please)?[.!?]*$", re.I)
 
@@ -681,7 +679,40 @@ def _parse_dm(text: str):
             return None
     except Exception:
         return None
-    return who, msg
+    return who, _said_to(text, msg)
+
+
+def _said_to(text: str, msg: str) -> str:
+    """"Tell her to stop humming" -> "stop humming"; "tell him not to worry" -> "don't worry"."""
+    if not re.search(r"\btell(?:ing)?\s+(?:him|her|them)\s+(?:not\s+)?to\s", text, re.I):
+        return msg
+    m = re.match(r"(?P<no>not\s+)?to\s+(?=\w)(?!me\b|you\b|the\b|my\b|a\b)", msg, re.I)
+    return ("don't " if m.group("no") else "") + msg[m.end():] if m else msg
+
+
+_WA = re.compile(r"^(?:(?:hey\s+)?(?:jarvis|ultron)[\s,.!]+)?(?:(?:can|could|will)\s+you\s+)?(?:please\s+)?"
+                 r"(?:text|message|whats\s?app|send\s+(?:a\s+)?(?:whats\s?app\s+)?(?:message|text)\s+to|send\s+a\s+whats\s?app\s+to)\s+(?P<who>.+?)(?P<on>\s+on\s+whats\s?app)?\s+"
+                 r"(?:saying|that\s+says|and\s+say|and\s+tell\s+(?:him|her|them)|telling\s+(?:him|her|them)|that)[\s,:]+(?P<msg>.+)$", re.I | re.S)
+
+
+def _parse_whatsapp(text: str):
+    """'text Mum on WhatsApp saying X' -> ('Mum', 'X'). Without "WhatsApp" only for people saved with a WhatsApp name and no Discord."""
+    m = _WA.match(text.strip())
+    if not m:
+        return None
+    who, msg = m.group("who").strip(" ,"), m.group("msg").strip().strip('"\u201c\u201d')
+    named = bool(m.group("on") or re.search(r"whats\s?app", text[:m.start("who")], re.I))
+    end = re.search(r"(?<!\bme)(?<!\bi'm)(?<!\bam)(?<!\bis)(?<!\bare)(?<!\byou)\s+on\s+whats\s?app[.!]*$", msg, re.I)
+    if end and not named:
+        named, msg = True, msg[:end.start()]
+    if not msg or len(who.split()) > 5 or re.fullmatch(r"(?:him|her|them|it|everyone|my\s+\w+)", who, re.I) or re.search(r"\bdiscord\b", who, re.I):
+        return None
+    if not named:
+        import people
+        p, how = people.find(who)
+        if not p or how == "fuzzy" or not p.get("whatsapp") or p.get("discord"):
+            return None
+    return who, _said_to(text, re.sub(r"^that\s+", "", msg, flags=re.I))
 
 
 def _is_dm_request(text: str) -> bool:
@@ -714,7 +745,8 @@ def _draft_path(t: str) -> str:
     # "okay/alright" alone is filler ("Okay, so, Friend3 replied...") - only real yes/send words approve
     lead = re.match(r"^(?:(?:ok(?:ay)?|alright)[\s,]+)?(?:(?:yes|yeah|yep|yup|sure|go ahead|send it(?: in| off)?|do it)\b[\s,.!]*)+"
                     r"(?:(?:and|but|also|then)\b[\s,]*)?(?P<rest>.*)$", t, re.I)
-    if lead and not _NO_WORDS.search(t.split(",")[0]) and not re.match(r"so\b|.*\b(?:replied|said|says)\b",
+    if lead and not _NO_WORDS.search(t.split(",")[0]) and not re.match(
+            r"(?:no|nope|nah|don'?t|do not|not yet|wait|hold on|never ?mind|cancel|stop)\b", lead.group("rest"), re.I) and not re.match(r"so\b|.*\b(?:replied|said|says)\b",
                                                                         lead.group("rest"), re.I):
         reply = _send_draft(turnctl.take_draft(), "", approved=True)
         rest = lead.group("rest").strip(" ,.")
@@ -739,8 +771,8 @@ def _send_draft(d: dict, text: str, approved: bool) -> str:
         return "There's nothing waiting to be sent."
     turnctl.PREAPPROVED["text"] = text if approved else ""
     try:
-        if d.get("app", "discord").startswith("whats") and TOOL_MAP.get("do_on_screen"):
-            res = str(TOOL_MAP["do_on_screen"](f"send a message to {d['to']} on WhatsApp saying {text}", "whatsapp"))
+        if d.get("app", "discord").startswith("whats"):
+            res = str(TOOL_MAP["send_whatsapp_message"](d["to"], text))
         else:
             res = str(TOOL_MAP["send_discord_message"](d["to"], text))
     finally:
@@ -756,15 +788,23 @@ _READ_REPLY = re.compile(
     r"(?:\s+to\s+(?P<who>(?:(?!\s+(?:with|and|in|on)\b)[^.,!?])+))?(?P<rest>.*)$", re.I)
 
 
+_STOP_REPLY = re.compile(
+    r"^(?:(?:hey\s+)?(?:jarvis|ultron)[\s,.!]+)?(?:(?:ok|okay|please|you\s+can|now)[\s,]+)*stop\s+(?:reading\s+and\s+)?(?:replying|responding|answering)"
+    r"(?:\s+(?:to\s+)?(?:them|everyone|everything|people|the\s+chat|the\s+messages|messages|in\s+(?:the\s+)?(?:chat|group|discord)))?(?:\s+(?:now|please|jarvis|ultron))*[.!]*$", re.I)
+
+
 def _read_reply(text: str) -> str:
     """ "Read my screen and reply (to X)" -> reply_in_chat. Dictated words ("saying ...") go to the model."""
+    if _STOP_REPLY.match(text) and TOOL_MAP.get("stop_group_chat"):
+        return str(TOOL_MAP["stop_group_chat"]())
     m = _READ_REPLY.match(text)
     fn = TOOL_MAP.get("reply_in_chat")
     if not m or not fn or re.search(r"\b(saying|say that|tell (?:him|her|them)|and then)\b", text, re.I):
         return ""
     who = (m.group("who") or "").strip()
     each = who.lower() in ("everyone", "everybody", "everything", "all", "all of them")
-    if each or who.lower() in ("him", "her", "them", "it", "this", "that"):
+    # "reply to what they're talking about" describes the chat on screen, it isn't anybody's name
+    if each or who.lower() in ("him", "her", "them", "it", "this", "that") or re.match(r"(?:what|whatever|whoever|which|they|their|these|those|people)\b", who, re.I):
         who = ""
     rest = m.group("rest").strip(" .,!?")
     if not re.sub(r"\b(now|please|again|properly|then|for me|thanks|ultron|jarvis)\b|[^a-z]", "", rest, flags=re.I):
@@ -775,12 +815,79 @@ def _read_reply(text: str) -> str:
     return result
 
 
+_LIKED = re.compile(r"^(?:(?:hey\s+)?(?:jarvis|ultron)[\s,.!]+)?(?:please\s+)?(?:play|shuffle|put\s+on)\s+(?:my\s+)?liked\s+(?:songs|music)(?:\s+(?:on\s+spotify|on\s+shuffle|please))*[.!]*$", re.I)
+_NEXT = re.compile(r"^(?:(?:hey\s+)?(?:jarvis|ultron)[\s,.!]+)?(?:and\s+)?(?:please\s+)?play\s+(?P<x>(?!the\b|my\b|a\b).{2,60}?)\s+(?:next|after\s+(?:this|that)(?:\s+one)?)[.!]*$", re.I)
+
+
+def _fast_failed(reply: str) -> bool:
+    return any(s in reply.lower() for s in _FAST_FAIL)
+
+
+def _new_fast(t: str) -> str:
+    """The exact phrases each feature answers by itself, with no AI."""
+    import about_me
+    import choices
+    import claude_tools
+    import desktop
+    import documents
+    import dropped
+    import everyday
+    import focus_guard
+    import holdtype
+    import hud_show
+    import inbox
+    import journal
+    import livenotes
+    import morning
+    import own_commands
+    import planner
+    import pointer
+    import projects
+    import quiz
+    import red_pen
+    import schedules
+    import selection
+    import showme
+    import toolkit
+    import watch_together
+    r = choices.answer(t)
+    if r:
+        return r
+    for mod in (pointer, showme, hud_show, red_pen, focus_guard, own_commands, projects, morning, about_me, dropped, watch_together, holdtype, quiz, everyday, selection, schedules, livenotes, inbox, planner, toolkit, journal, documents, claude_tools, desktop):
+        try:
+            r = mod.fast(t)
+        except turnctl.Cancelled:
+            raise
+        except Exception as exc:
+            print(f"[brain] {mod.__name__} shortcut skipped: {exc}")
+            r = ""
+        if r:
+            return r
+    if _LIKED.match(t):
+        import spotify_api
+        if spotify_api.connected():
+            try:
+                return spotify_api.play_liked()
+            except spotify_api.SpotifyError as exc:
+                return f"{exc}."
+    m = _NEXT.match(t)
+    if m and any("play_spotify" in a for _, a in _recent()[-3:]) and TOOL_MAP.get("play_spotify"):  # still on Spotify
+        return str(TOOL_MAP["play_spotify"](query=m.group("x"), add_to_queue=True))
+    w = _parse_whatsapp(t)
+    if w:
+        return str(TOOL_MAP["send_whatsapp_message"](w[0], w[1]))
+    return ""
+
+
 def _fast_path(text: str) -> str:
     """Returns a reply for trivial commands, or "" to let the brain handle it."""
     t = text.strip()
     drafted = _draft_path(t)
     if drafted:
         return drafted
+    new = _new_fast(t)
+    if new:
+        return new
     replied = _read_reply(t)
     if replied:
         return replied
@@ -804,6 +911,9 @@ def _fast_path(text: str) -> str:
     v = _VALO.match(t)
     if v and not re.search(r"\b(and|then)\b|,", v.group("acc"), re.I) and TOOL_MAP.get("open_valorant"):
         return str(TOOL_MAP["open_valorant"](v.group("acc")))
+    acc = _riot_login(t)
+    if acc and TOOL_MAP.get("open_valorant"):
+        return str(TOOL_MAP["open_valorant"](acc))
     if _OVERNIGHT.match(t) and TOOL_MAP.get("self_review_report"):
         return str(TOOL_MAP["self_review_report"]())
     v = _NETFLIX.match(t)
@@ -973,9 +1083,12 @@ _DENIAL = re.compile(r"\b(?:you|it)\s+(?:haven'?t|have not|didn'?t|did not|hasn'
 # ---------------------------------------------------------------------------
 # Public
 # ---------------------------------------------------------------------------
+PRIVATE = False  # the last answer came from the screen memory: keep it out of history and training
+
+
 def process_command(user_text: str, _chained: bool = False) -> tuple[str, str]:
     reply, readout = _process_command(user_text, _chained)
-    return turnctl.unsir(reply), readout
+    return turnctl.address(turnctl.unsir(reply)), readout
 
 
 def _process_command(user_text: str, _chained: bool = False) -> tuple[str, str]:
@@ -987,11 +1100,41 @@ def _process_command(user_text: str, _chained: bool = False) -> tuple[str, str]:
     TURN_LOG.clear()
     vision.pop_readout()  # discard anything stale
 
-    global LAST_BRAIN, STREAMED
-    STREAMED = False
+    global LAST_BRAIN, STREAMED, PRIVATE
+    STREAMED = PRIVATE = False
     _STREAM.update(ok=False, spoken=False)  # streaming is switched on below, only for a plain single command
     if not _chained:
+        try:
+            import coach
+            meant = coach.meant(user_text)  # "that was wrong, I meant ..." on the Activity page
+        except Exception as exc:
+            print(f"[brain] corrections skipped: {exc}")
+            meant = ""
+        if meant:
+            print(f"[brain] you taught me that this means: {meant!r}")
+            user_text = meant
         turnctl.USER_SAID["text"] = user_text
+        import guard
+        guard.reset()  # each request of yours starts clean
+        import own_commands
+        import screenlog
+        if not turnctl._state["source"].startswith(("telegram", "api", "schedule")):  # screen memory never leaves this PC
+            seen = screenlog.fast(user_text)
+            if seen:
+                LAST_BRAIN, PRIVATE = "instant", True  # not remembered, so no cloud model ever sees it
+                return seen, ""
+        log = []
+
+        def step(s: str) -> str:
+            r, _ = process_command(s, _chained=True)
+            log.extend(TURN_LOG)
+            return r
+        mine = own_commands.run(user_text, step)
+        if mine is not None:
+            TURN_LOG[:] = log or TURN_LOG[:]
+            LAST_BRAIN = "instant"
+            _remember(user_text, mine)
+            return mine, ""
         parts = _split_chain(user_text)
         if parts:
             return _run_chain(parts)
@@ -1051,7 +1194,7 @@ def _process_command(user_text: str, _chained: bool = False) -> tuple[str, str]:
         try:
             LAST_BRAIN = "ollama"
             # a message for one person: never let it post in whatever chat happens to be open
-            alt = _ask_ollama(user_text, system_prompt, only=("send_discord_message", "draft_message")) or ""
+            alt = _ask_ollama(user_text, system_prompt, only=("send_whatsapp_message" if re.search(r"whats\s?app", user_text, re.I) else "send_discord_message", "draft_message")) or ""
             if _looks_like_code(alt):  # a raw tool call written as text - never speak JSON
                 print(f"[brain] ignoring Ollama text tool call: {alt[:120]}")
                 alt = ""
@@ -1065,7 +1208,8 @@ def _process_command(user_text: str, _chained: bool = False) -> tuple[str, str]:
             import openai_brain
             if openai_brain.available():
                 print("[brain] trying the backup cloud brains (NVIDIA / OpenRouter)")
-                reply, provider = openai_brain.ask_command(user_text, system_prompt, _recent(), TOOLS, TOOL_MAP)
+                with hud_feed.step("ai", "Backup brain"):
+                    reply, provider = openai_brain.ask_command(user_text, system_prompt, _recent(), toolbox.for_request(_context(user_text)), TOOL_MAP)
                 if reply or TURN_LOG:
                     LAST_BRAIN = provider
         except Exception as exc:
@@ -1096,16 +1240,26 @@ def _process_command(user_text: str, _chained: bool = False) -> tuple[str, str]:
         reply = re.sub(r"\b(?:Yes|No|Right away|Certainly|Very well|Of course),?\s+Sir\b", lambda m: m.group(0).split()[0].rstrip(","), reply)
         reply = re.sub(r"\bSir,\s*", "", reply)
     # Never claim a message went out when it didn't (the model said "dispatched" after a declined send)
-    sends = [(n, r) for n, _, r in TURN_LOG if n == "send_discord_message"]
+    sends = [(n, r) for n, _, r in TURN_LOG if n in toolbox.SENDS]
     if sends and not any(r.startswith("Sent") for _, r in sends) and \
             re.search(r"\b(sent|dispatched|delivered|sending|done|on its way|fired off)\b", reply, re.I):
         why = "you didn't give me a clear yes" if any("said no" in r for _, r in sends) else sends[-1][1].rstrip(".")
         reply = f"I didn't send it, {C}: {why}. Say 'send it' and it goes."
     # Same for chat replies: if reply_in_chat sent nothing, say its own reason instead of "I've replied"
     chats = [r for n, _, r in TURN_LOG if n == "reply_in_chat"]
-    if chats and not any(r.startswith("Sent") for n, _, r in TURN_LOG if n in ("reply_in_chat", "send_discord_message")):
+    if chats and not any(r.startswith("Sent") for n, _, r in TURN_LOG if n in ("reply_in_chat", *toolbox.SENDS)):
         reply = chats[-1] if not chats[-1].startswith("Error while running") else \
             f"Something went wrong reading the chat, {C}, so I can't confirm anything was sent."
+
+    # Files: the same (26 Dec 2026: "so I've sent it there" after "I can only send files on WhatsApp")
+    files = [r for n, _, r in TURN_LOG if n in ("send_this", "send_whatsapp_file")]
+    if files and not any(str(r).startswith("Sent") for n, _, r in TURN_LOG if n in ("send_this", "send_whatsapp_file", *toolbox.SENDS)) and not str(files[-1]).startswith("Error while running"):
+        reply = str(files[-1])
+
+    # A file tool stopped by his own setting: say that, not "Windows security prevents me"
+    refused = [str(r) for _, _, r in TURN_LOG if str(r).startswith(file_tools.REFUSED)]
+    if refused and str(TURN_LOG[-1][2]) == refused[-1]:
+        reply = refused[-1]
 
     STREAMED = bool(_STREAM["spoken"]) and not TURN_LOG and LAST_BRAIN == "gemini"
     readout = vision.pop_readout()

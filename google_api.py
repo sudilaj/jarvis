@@ -1,14 +1,15 @@
-"""Google: Gmail (read only) and Calendar (read only), for "any new email?", "what's on today?" and the briefing.
+"""Google: Gmail (read, save drafts), Calendar (read, add events) and Tasks, for "any new email?", "what's on today?" and the briefing.
 
 Setup (one time, on the dashboard's Lab -> Connections):
-1. console.cloud.google.com -> new project -> enable "Gmail API" and "Google Calendar API".
+1. console.cloud.google.com -> new project -> enable "Gmail API", "Google Calendar API" and "Google Tasks API".
 2. OAuth consent screen: External, add yourself as a test user.
 3. Credentials -> Create OAuth client ID -> "Desktop app". Paste the Client ID and Client secret on the dashboard.
 4. Press Connect and sign in. In Google's "testing" mode the sign-in lasts 7 days, then press Connect again.
 
 The client secret is kept only in the user environment variable GOOGLE_CLIENT_SECRET (Google calls it a secret,
 but for desktop apps it isn't really one). The sign-in token is in %LOCALAPPDATA%\\Jarvis\\google_token.json.
-Read-only scopes: Jarvis can never send, delete or change mail or events.
+It can add calendar events and tasks and save reply DRAFTS. Google has no drafts-only permission, so the protection is that there is no
+code here that sends or deletes mail. An older, read-only sign-in keeps working for reading: press Connect again for the rest.
 """
 import base64
 import hashlib
@@ -27,7 +28,9 @@ import config
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 REDIRECT_URI = f"http://127.0.0.1:{getattr(config, 'DASHBOARD_PORT', 47821)}/google/callback"
-SCOPES = ("https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.readonly "
+SCOPES = ("https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose "
+          "https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/calendar.events "
+          "https://www.googleapis.com/auth/tasks "
           "https://www.googleapis.com/auth/userinfo.email openid")
 TOKEN_PATH = config.APPDATA_DIR / "google_token.json"
 _lock = threading.Lock()
@@ -87,7 +90,8 @@ def disconnect() -> None:
 def _save(tok: dict, old: dict | None = None) -> None:
     old = old or {}
     data = {"access_token": tok["access_token"], "refresh_token": tok.get("refresh_token") or old.get("refresh_token"),
-            "expires_at": time.time() + int(tok.get("expires_in", 3600)) - 60, "email": old.get("email", "")}
+            "expires_at": time.time() + int(tok.get("expires_in", 3600)) - 60, "email": old.get("email", ""),
+            "scope": tok.get("scope") or old.get("scope", "")}
     TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = TOKEN_PATH.with_suffix(".tmp")
     tmp.write_text(json.dumps(data), encoding="utf-8")
@@ -119,7 +123,60 @@ def _get(url: str, **params):
     return r.json()
 
 
+def _post(url: str, body: dict):
+    for force in (False, True):
+        r = requests.post(url, json=body, headers={"Authorization": f"Bearer {_token(force)}"}, timeout=15)
+        if r.status_code != 401:
+            break
+    if r.status_code >= 400:
+        raise GoogleError(f"Google said {r.status_code}: {r.text[:150]}")
+    return r.json()
+
+
+def can_write() -> bool:
+    try:
+        return "calendar.events" in json.loads(TOKEN_PATH.read_text(encoding="utf-8")).get("scope", "")
+    except (OSError, ValueError):
+        return False
+
+
+_RECONNECT = "Google only lets me read right now. Press Connect again on the dashboard, Lab, Connections."
+
+
+def create_event(title: str, at: datetime, all_day: bool = False) -> None:
+    tz = datetime.now().astimezone().tzinfo
+    if all_day:
+        body = {"start": {"date": f"{at:%Y-%m-%d}"}, "end": {"date": f"{at + timedelta(days=1):%Y-%m-%d}"}}
+    else:
+        body = {"start": {"dateTime": at.replace(tzinfo=tz).isoformat()}, "end": {"dateTime": (at + timedelta(hours=1)).replace(tzinfo=tz).isoformat()}}
+    _post("https://www.googleapis.com/calendar/v3/calendars/primary/events", {"summary": title, **body})
+
+
 # ------------------------------------------------------------------ data
+def _addr(s: str) -> str:
+    import email.utils
+    return email.utils.parseaddr(s)[1].lower()
+
+
+def _mail_text(mid: str) -> str:
+    """The plain words of one email."""
+    import html
+    import re
+    m = _get(f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{mid}", format="full")
+    found = {}
+
+    def walk(p):
+        data = (p.get("body") or {}).get("data")
+        if data and p.get("mimeType", "").startswith("text/"):
+            found.setdefault(p["mimeType"], base64.urlsafe_b64decode(data + "===").decode("utf-8", "replace"))
+        for x in p.get("parts") or []:
+            walk(x)
+    walk(m.get("payload", {}))
+    t = found.get("text/plain") or html.unescape(re.sub(r"(?s)<(style|script).*?</\1>|<[^>]+>", " ", found.get("text/html", "")))
+    t = re.split(r"\nOn .{5,120} wrote:|\n-{2,}\s*Original Message", t)[0]
+    return re.sub(r"\s+", " ", re.sub(r"https?://\S+", "a link", t)).strip()
+
+
 def unread(n: int = 5) -> tuple[int, list[dict]]:
     base = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
     lst = _get(base, q="is:unread in:inbox newer_than:2d", maxResults=n)
@@ -127,10 +184,12 @@ def unread(n: int = 5) -> tuple[int, list[dict]]:
     total = lst.get("resultSizeEstimate", len(ids))
 
     def meta(mid):
-        m = _get(f"{base}/{mid}", format="metadata", metadataHeaders=["From", "Subject"])
+        m = _get(f"{base}/{mid}", format="metadata", metadataHeaders=["From", "Subject", "Reply-To", "Message-ID", "List-Unsubscribe"])
         h = {x["name"]: x["value"] for x in m.get("payload", {}).get("headers", [])}
         sender = h.get("From", "").split("<")[0].strip().strip('"') or h.get("From", "")
-        return {"from": sender, "subject": h.get("Subject", "(no subject)"), "snippet": m.get("snippet", "")[:160]}
+        return {"from": sender, "subject": h.get("Subject", "(no subject)"), "snippet": m.get("snippet", "")[:160], "id": mid, "thread": m.get("threadId", ""),
+                "address": _addr(h.get("Reply-To") or h.get("From", "")), "from_address": _addr(h.get("From", "")),
+                "mid": h.get("Message-ID", h.get("Message-Id", "")), "bulk": "List-Unsubscribe" in h}
     with ThreadPoolExecutor(5) as pool:  # one at a time took ~10 s
         return total, list(pool.map(meta, ids))
 
@@ -161,6 +220,94 @@ def check_email() -> str:
     if not msgs:
         return "No unread email in the last two days."
     return f"{total} unread. " + " ".join(f"{m['from']}: {m['subject']}." for m in msgs)
+
+
+_mail = {"list": [], "i": -1}
+_READ = config.APPDATA_DIR / "mail_read.json"
+
+
+def _seen() -> list:
+    try:
+        return json.loads(_READ.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def read_emails(action: str = "start") -> str:
+    """Read new emails aloud one at a time. After each one the user can say next, read it all, reply or stop.
+
+    Args:
+        action: "start", "next", "read all" (the whole text of the current one) or "stop".
+    """
+    a = action.lower()
+    try:
+        if a == "stop":
+            _mail.update(list=[], i=-1)
+            return "Okay."
+        if "all" in a and 0 <= _mail["i"] < len(_mail["list"]):
+            return _mail_text(_mail["list"][_mail["i"]]["id"])[:1500] or "It has no text I can read."
+        if a == "start" or not _mail["list"]:
+            seen = set(_seen())
+            _mail.update(list=[m for m in unread(10)[1] if m["id"] not in seen], i=-1)
+        _mail["i"] += 1
+        if _mail["i"] >= len(_mail["list"]):
+            _mail.update(list=[], i=-1)
+            return "That's all your new email."
+        m = _mail["list"][_mail["i"]]
+        import activity
+        activity.write_json_atomic(_READ, (_seen() + [m["id"]])[-300:])
+        left = len(_mail["list"]) - _mail["i"] - 1
+        return (f"{m['from']}: {m['subject']}. {m['snippet']}. " + (f"{left} more. " if left else "That's the last one. ") +
+                ("Next, or read it all?" if m["bulk"] else "Next, read it all, or reply?"))
+    except GoogleError as exc:
+        return str(exc)
+
+
+def draft_email_reply(text: str) -> str:
+    """Save a reply to the email that was just read out as a DRAFT in Gmail. It is never sent: the user sends it themselves.
+
+    Args:
+        text: The reply, written for the user.
+    """
+    from email.message import EmailMessage
+    if not 0 <= _mail["i"] < len(_mail["list"]):
+        return "Which email? Say read my emails first."
+    if not can_write():
+        return _RECONNECT
+    m = _mail["list"][_mail["i"]]
+    if m["bulk"]:
+        return "That's a newsletter, so there's nobody to reply to."
+    msg = EmailMessage()
+    msg["To"], msg["Subject"] = m["address"], m["subject"] if m["subject"].lower().startswith("re:") else f"Re: {m['subject']}"
+    if m["mid"]:
+        msg["In-Reply-To"] = msg["References"] = m["mid"]
+    msg.set_content(text)
+    try:
+        _post("https://gmail.googleapis.com/gmail/v1/users/me/drafts",
+              {"message": {"raw": base64.urlsafe_b64encode(msg.as_bytes()).decode(), "threadId": m["thread"]}})
+    except GoogleError as exc:
+        return str(exc)
+    other = m["address"].split("@")[-1] != m["from_address"].split("@")[-1]
+    return f"Saved as a draft to {m['from']}; send it from Gmail when you're happy." + \
+        (f" Careful: replies go to a different address, {m['address']}." if other else "")
+
+
+def add_google_task(title: str) -> str:
+    """Add a task to Google Tasks. Only when the user says Google Tasks; otherwise use manage_list.
+
+    Args:
+        title: The task.
+    """
+    if not can_write():
+        return _RECONNECT if connected() else "Google isn't connected."
+    try:
+        _post("https://tasks.googleapis.com/tasks/v1/lists/@default/tasks", {"title": title})
+    except GoogleError as exc:
+        return str(exc)
+    return "Added to Google Tasks."
+
+
+TOOLS = [read_emails, draft_email_reply, add_google_task]
 
 
 def check_calendar(day: str = "today") -> str:

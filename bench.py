@@ -63,11 +63,28 @@ def _router():
 
     for name in list(brain.TOOL_MAP):
         brain.TOOL_MAP[name] = recorder(name)
+    # the few shortcuts that act without a tool
+    import choices
+    import documents
+    import inbox
+    import livenotes
+    import spotify_api
+    import toolkit
+
+    def no_network(*a, **k):
+        raise OSError("bench")
+    choices._open.clear()
+    toolkit._json = no_network
+    livenotes.finish = recorder("stop_notes")
+    inbox._set_state = lambda **k: calls.append(f"inbox({k})")
+    documents._state = lambda: {}
+    spotify_api.play_liked = recorder("play_liked")
 
     def single(text: str) -> str:
         calls.clear()
         brain.TURN_LOG.clear()
         try:
+            turnctl.USER_SAID["text"] = text
             quick = brain._fast_path(text)
         except Exception as exc:
             return f"error:{type(exc).__name__}"

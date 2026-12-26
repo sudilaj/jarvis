@@ -63,19 +63,24 @@ def start_group_chat(chat: str = "", app: str = "whatsapp", every_seconds: int =
     Use for "stay active in the group", "keep replying in <group>", "stay on WhatsApp 24/7".
 
     Args:
-        chat: The group name, e.g. "SampleChat Faggots". Empty = the group used last time.
+        chat: The group name, e.g. "Sample Friends". Leave EMPTY unless the user names it: the Discord chat on screen, else the last WhatsApp group.
         app: "whatsapp" or "discord".
         every_seconds: How often to look for new messages (20-1800).
         for_minutes: Stop automatically after this long (0 = until told to stop).
         only_when_away: True = only reply while the user isn't using the PC (WhatsApp pops to the front to reply).
     """
     s = load()
-    chat = (chat or s.get("chat", "")).strip()
+    chat, app = (chat or "").strip(), (app or "whatsapp").lower().strip()
+    import chat_reply
+    if app == "discord" or not chat and chat_reply.screen_app()[0] == "discord":  # never an old chat from the other app
+        import discord_live
+        return discord_live.start(chat)
+    chat = chat or s.get("chat", "").strip()
     if not chat:
         return "Which group should I stay active in, Sir?"
     every = max(10, min(1800, int(every_seconds or 30)))
     until = time.time() + int(for_minutes) * 60 if for_minutes else 0
-    s = update(active=True, chat=chat, app=(app or "whatsapp").lower().strip(), every_sec=every, until=until,
+    s = update(active=True, chat=chat, app=app, every_sec=every, until=until,
                only_when_away=bool(only_when_away), last_check=0, replies=0, started=time.time(), last_result="",
                fingerprint="")
     return status_text(s) + " Turn it off on the dashboard's Apps page, or say 'stop talking in the group'."
@@ -99,8 +104,12 @@ def change_settings(chat: str | None = None, every_seconds: int | None = None, f
 
 
 def stop_group_chat() -> str:
-    """Stop replying in the group chat (turn the WhatsApp auto-reply off). Use for "stop talking in the group",
+    """Stop replying in the group chat (live replies in Discord, or the WhatsApp auto-reply). Use for "stop replying", "stop talking in the group",
     "go quiet", "turn off WhatsApp replies"."""
+    import discord_live
+    live = discord_live.running()
+    if discord_live.stop():
+        return f"I've stopped replying in {live['chat']}. I sent {live['replies']}."
     s = load()
     update(active=False)
     return f"Group replies are off. I sent {s['replies']} replies." if s["active"] else "Group replies were already off."
@@ -169,6 +178,9 @@ def _loop() -> None:
         try:
             s = load()
             if not s["active"]:
+                continue
+            if s["app"] == "discord":  # saved before Discord had live replies: it kept looking for a WhatsApp chat there
+                update(active=False, app="whatsapp", last_result="Turned off: this was looking in Discord by mistake.")
                 continue
             if s["until"] and time.time() > s["until"]:
                 update(active=False, last_result="Stopped: time was up.")

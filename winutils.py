@@ -243,13 +243,13 @@ def middle_click(x: int, y: int) -> None:
 # --- keyboard ---------------------------------------------------------------
 KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP = 0x0001, 0x0002
 VK = {
-    "ctrl": 0x11, "shift": 0x10, "alt": 0x12,
+    "ctrl": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B,
     "left": 0x25, "right": 0x27, "up": 0x26, "down": 0x28,
     "esc": 0x1B, "enter": 0x0D, "space": 0x20, "f5": 0x74, "f11": 0x7A,
     "play_pause": 0xB3, "next_track": 0xB0, "prev_track": 0xB1,
     "mute": 0xAD, "volume_down": 0xAE, "volume_up": 0xAF,
 }
-_EXTENDED = {0x25, 0x26, 0x27, 0x28, 0xB3, 0xB0, 0xB1, 0xAD, 0xAE, 0xAF}
+_EXTENDED = {0x5B, 0x25, 0x26, 0x27, 0x28, 0xB3, 0xB0, 0xB1, 0xAD, 0xAE, 0xAF}
 
 
 def _vk(key) -> int:
@@ -266,6 +266,17 @@ def _vk(key) -> int:
 def send_combo(*keys) -> None:
     """Press keys down in order then release in reverse, e.g. send_combo('ctrl', 'shift', 't')."""
     codes = [_vk(k) for k in keys]
+    if 0x1B in codes:
+        import turnctl
+        with turnctl.own_esc():
+            return _send_codes(codes)
+    if 0x08 in codes:
+        import turnctl
+        turnctl.OWN_BACK["t"] = time.time()
+    _send_codes(codes)
+
+
+def _send_codes(codes: list[int]) -> None:
     for c in codes:
         user32.keybd_event(c, 0, KEYEVENTF_EXTENDEDKEY if c in _EXTENDED else 0, 0)
         time.sleep(0.01)

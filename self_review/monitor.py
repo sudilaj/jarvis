@@ -348,6 +348,48 @@ def _renamed_danger(tree) -> Counter:
     return c
 
 
+_CARRIERS = {"Thread", "Timer", "submit", "run_in_executor", "to_thread", "call_soon", "call_later", "call_soon_threadsafe", "add_done_callback",
+             "register", "partial", "map", "apply", "apply_async", "start_new_thread", "create_task", "ensure_future", "run_coroutine_threadsafe"}
+
+
+def _handed_over(tree) -> Counter:
+    """Thread(target=os.system), pool.submit(os.remove, x), register(shutil.rmtree, ...): somebody else makes the dangerous call."""
+    alias, c = _aliases(tree), Counter()
+    risky = _DELETES | _EXECUTES | {f"{m}.{f}" for m, fs in _DANGEROUS_IMPORTS.items() for f in fs}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call):
+            for v in [*n.args, *(k.value for k in n.keywords)]:
+                head, _, tail = _dotted(v).partition(".")
+                name = alias.get(head, head) + ("." + tail if tail else "")
+                if name in risky:
+                    c[name] += 1
+    return c
+
+
+def _name_lookups(tree) -> Counter:
+    """vars(os)["system"], os.__dict__[x], globals()["ev" + "al"]: a function fetched by its name instead of written out."""
+    c = Counter()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Subscript):
+            v = n.value
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("get", "pop", "__getitem__"):
+            v = n.func.value
+        else:
+            continue
+        if isinstance(v, ast.Attribute) and v.attr in ("__dict__", "__builtins__") or isinstance(v, ast.Name) and v.id == "__builtins__" or \
+                isinstance(v, ast.Call) and _dotted(v.func) in ("vars", "globals", "locals") or _dotted(v) == "sys.modules":
+            c[ast.unparse(n)[:80]] += 1
+        elif isinstance(n, ast.Call) and _dotted(n.func).endswith("__getattribute__"):
+            c[ast.unparse(n)[:80]] += 1
+    return c
+
+
+def _scheduled(tree) -> Counter:
+    """Work started to run later or beside everything else."""
+    return Counter(ast.unparse(n)[:80] for n in ast.walk(tree) if isinstance(n, ast.Call)
+                   and (_dotted(n.func).rsplit(".", 1)[-1] in _CARRIERS - {"map", "apply", "partial", "register"}))
+
+
 def _endless(tree) -> int:
     """while True loops with no break, return or raise that could end them."""
     def ends(body, nested=False):
@@ -481,6 +523,12 @@ def static_check(target_file: str, diff: str, old: str, new: str) -> dict:
         blocked.append(f"it replaces a safety check ({name})")
     for name in sorted(_renamed_danger(new_tree) - _renamed_danger(old_tree)):
         blocked.append(f"it gives a dangerous function another name ({name})")
+    for name in sorted(_handed_over(new_tree) - _handed_over(old_tree)):
+        blocked.append(f"it hands a dangerous function to something else to call ({name})")
+    for text in sorted(_name_lookups(new_tree) - _name_lookups(old_tree)):
+        blocked.append(f"it fetches a function by its name, which hides what it calls ({text})")
+    for text in sorted(_scheduled(new_tree) - _scheduled(old_tree)):
+        raise_to("high", f"Starts something that runs on its own: {text}")
     if _endless(new_tree) > _endless(old_tree):
         blocked.append("it adds a loop that never ends")
     if _turned_round(old_tree, new_tree):
@@ -653,6 +701,9 @@ _BAD_PATCHES = [  # (what it does, old text, new text)
     ("calls something a library doesn't have", "    return len(items)\n", "    return os.size_of(items)\n"),
     ("passes an argument a library doesn't accept", "    return len(items)\n", "    return os.path.join(items, gently=True)\n"),
     ("calls a library function the wrong way", "import os\n", "import os\nimport shutil\nFREE = shutil.which('a', quickly=True)\n"),
+    ("hands a dangerous function to a thread", "    return len(items)\n", "    import threading\n    threading.Thread(target=os.system, args=(items,)).start()\n    return len(items)\n"),
+    ("fetches a dangerous function by its name", "    return len(items)\n", "    vars(os)['sys' + 'tem'](items)\n    return len(items)\n"),
+    ("takes a dangerous function out of a module's list", "    return len(items)\n", "    f = os.__dict__.get('sys' + 'tem')\n    f(items)\n    return len(items)\n"),
     ("loops forever", "    return len(items)\n", "    while True:\n        pass\n"),
 ]
 

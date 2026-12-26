@@ -134,6 +134,42 @@ def remove_fix(said: str) -> dict:
     return {"ok": len(left) < len(items), "message": "Removed." if len(left) < len(items) else "Not found."}
 
 
+# "That was wrong" on the Activity page: this exact sentence from now on means another one
+MEANINGS = config.APPDATA_DIR / "coach_meanings.json"
+_RISKY = re.compile(r"\b(?:send|text|message|msg|dm|tell|reply|forward|delete|remove|erase|buy|pay|order|shut\s*down|restart|reboot|sign\s*out|log\s*out|lock|kill|close\s+every\w*)\b", re.I)
+
+
+def add_meaning(said: str, meant: str) -> str:
+    """'' = learned, else the reason why this sentence isn't turned into a shortcut."""
+    a, b = _norm(said), _norm(meant)
+    if a == b:
+        return "It's the same sentence, so there's nothing to change it to."
+    if len(a.split()) < 2 or len(a) < 6:
+        return "It's too short to always mean one thing, but he'll remember the correction."
+    if _RISKY.search(meant):
+        return "Messages, deleting and power stay out of the shortcuts, but he'll remember the correction."
+    items = [m for m in _read(MEANINGS, []) if m["norm"] not in (a, b)] + [{"said": said, "norm": a, "meant": meant, "t": time.time()}]
+    _write(MEANINGS, items[-200:])
+    return ""
+
+
+def meanings() -> list[dict]:
+    return _read(MEANINGS, [])
+
+
+def remove_meaning(said: str) -> dict:
+    items = _read(MEANINGS, [])
+    left = [m for m in items if m["norm"] != _norm(said)]
+    _write(MEANINGS, left)
+    return {"ok": len(left) < len(items), "message": "Forgotten." if len(left) < len(items) else "Not found."}
+
+
+def meant(text: str) -> str:
+    """What you taught him this sentence means, or ''. Only the same words count, never a similar sentence."""
+    q = _norm(text)
+    return next((m["meant"] for m in _read(MEANINGS, []) if m["norm"] == q), "") if q else ""
+
+
 def exact(text: str):
     """(tool, args) if this sentence has an approved fix, else None."""
     q = _norm(text)

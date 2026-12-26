@@ -2,7 +2,8 @@
 
 - install() wraps google-genai's generate_content once per process, so every caller is counted automatically,
   labelled by the module that made the call (brain, web_search, chat_reply, research...).
-- start_sampler() (Jarvis only) writes one resource sample a minute. nvidia-smi is read every 5 minutes.
+- start_sampler() (Jarvis only) writes one resource sample a minute. It never asks the graphics card:
+  nvidia-smi wakes a sleeping one, so it only runs while somebody looks at the Stats page.
 - Files: %LOCALAPPDATA%\\Jarvis\\stats\\YYYY-MM-DD.json (counters) and samples-YYYY-MM-DD.jsonl. Kept 14 days.
 - summary() is what the dashboard's Lab page shows.
 """
@@ -132,6 +133,69 @@ def _proc_numbers():
     return pmc.WorkingSetSize / 2**20, cpu
 
 
+_card: dict = {"t": 0.0, "gpu": {}}
+
+
+def _processes() -> dict[int, tuple[int, str]]:
+    """Every running program: pid -> (who started it, file name)."""
+    from ctypes import wintypes as w
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("size", w.DWORD), ("a", w.DWORD), ("pid", w.DWORD), ("b", ctypes.c_size_t), ("c", w.DWORD), ("d", w.DWORD), ("parent", w.DWORD), ("e", w.LONG), ("f", w.DWORD),
+                    ("name", w.WCHAR * 260)]
+    k = ctypes.WinDLL("kernel32")
+    k.CreateToolhelp32Snapshot.restype = w.HANDLE
+    k.Process32FirstW.argtypes = k.Process32NextW.argtypes = [w.HANDLE, ctypes.POINTER(Entry)]
+    k.CloseHandle.argtypes = [w.HANDLE]
+    snap, e, out = k.CreateToolhelp32Snapshot(2, 0), Entry(), {}
+    e.size = ctypes.sizeof(Entry)
+    more = k.Process32FirstW(snap, ctypes.byref(e))
+    while more:
+        out[e.pid] = (e.parent, e.name.lower())
+        more = k.Process32NextW(snap, ctypes.byref(e))
+    k.CloseHandle(snap)
+    return out
+
+
+def _path(pid: int) -> str:
+    from ctypes import wintypes as w
+    k = ctypes.WinDLL("kernel32")
+    k.OpenProcess.restype, k.OpenProcess.argtypes = w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]
+    k.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
+    k.CloseHandle.argtypes = [w.HANDLE]
+    h = k.OpenProcess(0x1000, False, pid)
+    if not h:
+        return ""
+    buf, n = ctypes.create_unicode_buffer(600), w.DWORD(600)
+    ok = k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n))
+    k.CloseHandle(h)
+    return buf.value if ok else ""
+
+
+def own_pids(procs: dict, path=_path) -> set[int]:
+    """Jarvis's own programs: what runs from his folder, the helpers and window those started, and the offline brain.
+    A game or app he opened for you isn't his."""
+    home = str(config.BASE_DIR).lower() + "\\"
+    mine = {p for p, (_, exe) in procs.items() if exe.startswith("ollama") or exe.startswith("python") and path(p).lower().startswith(home)}
+    while True:
+        more = {p for p, (parent, exe) in procs.items() if parent in mine and exe.startswith(("python", "msedgewebview2", "ollama"))} - mine
+        if not more:
+            return mine
+        mine |= more
+
+
+def on_card(listing: str, own: set[int]) -> dict:
+    """Who is on the graphics card, from nvidia-smi's "pid, path" lines."""
+    names, mine = [], []
+    for line in listing.splitlines():
+        pid, _, path = line.partition(",")
+        if pid.strip().isdigit():
+            name = path.strip().replace("/", "\\").rsplit("\\", 1)[-1].removesuffix(".exe")
+            name = "Valorant" if name.upper().startswith("VALORANT") else "another program" if not name or "[" in name else name
+            (mine if int(pid) in own else names).append(name)
+    return {"others": list(dict.fromkeys(names)), "own": list(dict.fromkeys(mine))}
+
+
 def _gpu() -> dict:
     try:
         out = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.used,memory.total,utilization.gpu,power.draw,temperature.gpu",
@@ -139,13 +203,15 @@ def _gpu() -> dict:
                              creationflags=0x08000000).stdout.strip().splitlines()[0]
         name, used, total, util, power, temp = [x.strip() for x in out.split(",")]
         num = lambda s: float(s) if s.replace(".", "", 1).isdigit() else None
-        return {"name": name, "vram_used": num(used), "vram_total": num(total), "util": num(util), "watts": num(power), "temp": num(temp)}
+        who = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,process_name", "--format=csv,noheader"], capture_output=True, text=True, timeout=5,
+                             creationflags=0x08000000).stdout
+        return {**on_card(who, own_pids(_processes())), "name": name, "vram_used": num(used), "vram_total": num(total), "util": num(util), "watts": num(power), "temp": num(temp)}
     except Exception:
         return {}
 
 
 def _sampler() -> None:
-    last_cpu, last_t, n, gpu = None, None, 0, {}
+    last_cpu, last_t, n = None, None, 0
     while True:
         try:
             rss, cpu = _proc_numbers()
@@ -153,10 +219,8 @@ def _sampler() -> None:
             pct = round(100 * (cpu - last_cpu) / (now - last_t) / (ctypes.windll.kernel32.GetActiveProcessorCount(0xFFFF) or 1), 2) \
                 if last_cpu is not None else None
             last_cpu, last_t = cpu, now
-            if n % 5 == 0:
-                gpu = _gpu()
             n += 1
-            row = {"t": now, "rss_mb": round(rss), "cpu_pct": pct, **({"gpu": gpu} if gpu else {})}
+            row = {"t": now, "rss_mb": round(rss), "cpu_pct": pct}
             DIR.mkdir(parents=True, exist_ok=True)
             with open(DIR / f"samples-{date.today().isoformat()}.jsonl", "a", encoding="utf-8") as f:
                 f.write(json.dumps(row) + "\n")
@@ -215,7 +279,8 @@ def summary(days: int = 7) -> dict:
         pass
     cpu = [s["cpu_pct"] for s in samples if s.get("cpu_pct") is not None]
     rss = [s["rss_mb"] for s in samples]
-    gpu = next((s["gpu"] for s in reversed(samples) if s.get("gpu")), {})
+    if time.time() - _card["t"] > 60:
+        _card.update(t=time.time(), gpu=_gpu())
     return {
         "days": days, "commands": len(rows),
         "median_s": round(_pct(lat, .5), 1) if lat else None, "p90_s": round(_pct(lat, .9), 1) if lat else None,
@@ -223,5 +288,5 @@ def summary(days: int = 7) -> dict:
         "daily": daily, "gemini_today": daily[-1]["gemini"], "gemini_limit": 500,
         "cost_usd": round(tin / 1e6 * PRICE_IN + tout / 1e6 * PRICE_OUT, 4),
         "cpu_avg": round(sum(cpu) / len(cpu), 2) if cpu else None, "cpu_max": max(cpu) if cpu else None,
-        "ram_mb": rss[-1] if rss else None, "ram_max": max(rss) if rss else None, "gpu": gpu,
+        "ram_mb": rss[-1] if rss else None, "ram_max": max(rss) if rss else None, "gpu": _card["gpu"],
     }

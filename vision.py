@@ -11,16 +11,18 @@ import winutils
 _client = None
 _readout_lock = threading.Lock()
 _pending_readout = ""
+_client_lock = threading.Lock()
 
 
 def _gemini():
     global _client
     if not config.GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY is not set, so screen vision is unavailable.")
-    if _client is None:
-        from google import genai
-        _client = genai.Client(api_key=config.GEMINI_API_KEY)
-    return _client
+    with _client_lock:  # two threads at once made two clients, and the dropped one closed under a request
+        if _client is None:
+            from google import genai
+            _client = genai.Client(api_key=config.GEMINI_API_KEY)
+        return _client
 
 
 def _grab_all(max_size=(3072, 1728)):

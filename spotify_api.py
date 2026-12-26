@@ -24,7 +24,7 @@ AUTH_URL = "https://accounts.spotify.com/authorize"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
 API = "https://api.spotify.com/v1"
 REDIRECT_URI = f"http://127.0.0.1:{getattr(config, 'DASHBOARD_PORT', 47821)}/spotify/callback"
-SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private"
+SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private user-library-read"
 TOKEN_PATH = config.APPDATA_DIR / "spotify_token.json"
 _lock = threading.Lock()
 
@@ -223,9 +223,32 @@ def set_volume(pct: int) -> int:
     return pct
 
 
+def play_liked() -> str:
+    """Liked Songs, shuffled (newest 200)."""
+    import random
+    uris = []
+    for off in range(0, 200, 50):
+        try:
+            items = (_call("GET", "/me/tracks", params={"limit": 50, "offset": off}) or {}).get("items", [])
+        except SpotifyError:
+            if off:
+                break
+            raise SpotifyError("I'm not allowed to read your liked songs yet. Press Connect again under Settings, Spotify")
+        uris += [i["track"]["uri"] for i in items if (i.get("track") or {}).get("uri")]
+        if len(items) < 50:
+            break
+    if not uris:
+        raise SpotifyError("You have no liked songs yet.")
+    random.shuffle(uris)
+    play({"uris": uris[:100]})
+    return "Playing your liked songs"
+
+
 def play_request(query: str, kind: str = "auto") -> str:
     """Play a song / playlist / artist by name through the API. Returns a reply. Raises SpotifyError."""
     q = query.strip()
+    if re.fullmatch(r"(?:my\s+)?(?:liked|saved|favou?rite)\s+(?:songs?|tracks?|music)", q, re.I):
+        return play_liked()
     if kind in ("playlist", "auto") and (kind == "playlist" or re.search(r"\bplaylist\b", q, re.I)):
         name = re.sub(r"\b(?:my|the)\b|\bplaylist\b", "", q, flags=re.I).strip()
         pl = find_playlist(name)

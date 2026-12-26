@@ -177,7 +177,7 @@ def _observe(hwnd) -> list[dict]:
 
 
 def _chat_name(el) -> str:
-    """'Type a message to group SampleChat FAGGOTS' -> 'SampleChat FAGGOTS'."""
+    """'Type a message to group SAMPLE FRIENDS' -> 'SAMPLE FRIENDS'."""
     raw = (el or {}).get("raw", "")
     return re.sub(r"^(?:type|write|send)\s+a\s+message(?:\s+(?:to|in))?\s+(?:group\s+|#)?", "", raw, flags=re.I).strip() or raw
 
@@ -222,7 +222,14 @@ def _keys(spec: str) -> str:
 
 def _press(spec: str) -> None:
     import uiautomation as auto
-    auto.SendKeys(_keys(spec), interval=0.02, waitTime=0.05)
+    keys = _keys(spec)
+    if "{Back}" in keys:
+        turnctl.OWN_BACK["t"] = time.time()
+    if "{Esc}" in keys:
+        with turnctl.own_esc():
+            auto.SendKeys(keys, interval=0.02, waitTime=0.05)
+    else:
+        auto.SendKeys(keys, interval=0.02, waitTime=0.05)
 
 
 def _paste(text: str) -> None:
@@ -249,6 +256,39 @@ def _is_chat_box(el) -> bool:
         and bool(re.search(r"\b(message|reply|chat|type a)\b", el["raw"], re.I))
 
 
+_RISKY = re.compile(r"\b(delete|remove|erase|format|reset|uninstall|leave|ban|kick|block|report|unsubscribe|unfriend|"
+                    r"log ?out|sign ?out|close account|deactivate|join call|start call|call|post|publish|submit)\b", re.I)
+_MONEY = re.compile(r"\b(buy|pay|purchase|checkout|check out|place (?:your )?order|order now|subscribe|donate|bid|transfer)\b", re.I)
+
+
+def expected_person(task: str) -> str:
+    """Who a "send a message to X" task is for, or ''."""
+    m = re.search(r"\b(?:send|text|message|dm|write|reply)\b.*?\bto\s+(?:group\s+)?(?P<w>.+?)"
+                  r"(?=\s+(?:on|in|via|saying|says|that|and)\b|[,:.]|$)", task or "", re.I) or \
+        re.search(r"\b(?:text|message|dm|tell)\s+(?P<w>(?!a\b|the\b|him\b|her\b|them\b).+?)"
+                  r"(?=\s+(?:on|in|via|saying|says|that)\b|[,:.]|$)", task or "", re.I)
+    who = (m.group("w").strip(" '\"") if m else "")
+    return "" if who.lower() in ("him", "her", "them", "the group", "everyone", "it", "this", "chat", "the chat") else who
+
+
+def wrong_chat(el, task: str) -> str:
+    """The name of the chat this box belongs to when it clearly isn't the person in the task, else ''."""
+    want = turnctl._plain(expected_person(task))
+    seen = _chat_name(el)
+    have = turnctl._plain(re.sub(r"^message\s+[@#]?", "", seen, flags=re.I))
+    if not want or not have or have in ("message", "type a message", "reply", "write a message", "send a message"):
+        return ""
+    if want in have or have in want or difflib.SequenceMatcher(None, want, have).ratio() >= 0.75:
+        return ""
+    try:  # "friend1" may be saved under another name in this app
+        import people
+        if people.same(want, have):
+            return ""
+    except Exception:
+        pass
+    return seen
+
+
 class _Run:
     def __init__(self, task, hwnd):
         self.task, self.hwnd, self.history, self.steps = task, hwnd, [], []
@@ -266,6 +306,9 @@ class _Run:
         if action in ("click", "double_click", "right_click"):
             if not el:
                 return "no such element"
+            why = self._may_click(el)
+            if why:
+                return why
             _focus(self.hwnd)
             c = el["ctrl"]
             {"click": c.Click, "double_click": c.DoubleClick, "right_click": c.RightClick}[action](simulateMove=False)
@@ -292,6 +335,17 @@ class _Run:
             if self.typed_text == text and self.typed_into == (el or {}).get("raw"):
                 return "already typed that; do not type it again"
             _paste(text)
+            box = (el or {}).get("ctrl")
+            if box is not None and el["type"] == "Edit" and _box_text(el) is not None \
+                    and " ".join(text.split())[:40].lower() not in " ".join((_box_text(el) or "").split()).lower():
+                try:  # it didn't land: click into the box once more and try again
+                    box.SetFocus()
+                    time.sleep(0.15)
+                    _paste(text)
+                except Exception:
+                    pass
+                if " ".join(text.split())[:40].lower() not in " ".join((_box_text(el) or "").split()).lower():
+                    return "error: the text didn't land in that box. Click the box first, or pick another one"
             self.typed_into, self.typed_text = (el or {}).get("raw"), text
             self._typed_el = el
             return f"typed {text!r}"
@@ -304,9 +358,17 @@ class _Run:
             if spec in ("enter", "return") and self.typed_text and _is_chat_box(getattr(self, "_typed_el", None) or self._focused()):
                 if self.sent:
                     return "refused: the message was already sent; finish with done"
+                other = wrong_chat(getattr(self, "_typed_el", None), self.task)
+                if other:
+                    _press("ctrl+a")
+                    _press("backspace")
+                    self.typed_text = ""
+                    return (f"refused: that box belongs to {other!r}, not {expected_person(self.task)!r}. "
+                            "The text was erased; open the right chat first")
                 told = turnctl.user_dictated(self.typed_text) or \
                     self.typed_text.strip().lower() == turnctl.PREAPPROVED["text"].strip().lower()
-                if not told and not turnctl.ask_yes_no(f"Send '{self.typed_text}'?"):
+                if not told and not turnctl.ask_yes_no(
+                        f"Send '{self.typed_text}' to {_chat_name(getattr(self, '_typed_el', None)) or 'this chat'}?"):
                     _press("ctrl+a")
                     _press("backspace")
                     self.asked_user = True
@@ -338,6 +400,18 @@ class _Run:
         if action == "wait":
             time.sleep(1.5)
             return "waited"
+        if action == "read_top":  # open the best search result and really read it before claiming it was found
+            if not el:
+                return "no such element"
+            why = self._may_click(el)
+            if why:
+                return why
+            _focus(self.hwnd)
+            el["ctrl"].Click(simulateMove=False)
+            after = _settled(self.hwnd)
+            body = " ".join(e["name"] for e in after if e["type"] == "Text" and not e["side"])[-900:]
+            self.read = body or el["name"]
+            return f"opened it; it says: {self.read}"
         if action == "open_app":
             from system_tools import open_app
             res = open_app(text)
@@ -349,6 +423,35 @@ class _Run:
             return res
         return f"unknown action {action}"
 
+    def _may_click(self, el) -> str:
+        """'' = go ahead. Risky buttons are asked about here in code, whatever the model decided."""
+        name = el["raw"]
+        if el["type"] in ("Edit", "Document") or len(name) > 60:
+            return ""  # a text box or a long message/title that happens to contain the word
+        if re.fullmatch(r"\s*send\b.*", name, re.I) and self.typed_text and _is_chat_box(getattr(self, "_typed_el", None)):
+            other = wrong_chat(self._typed_el, self.task)
+            if other:
+                return f"refused: that box belongs to {other!r}, not {expected_person(self.task)!r}. Erase the text and open the right chat"
+            if self.sent:
+                return "refused: the message was already sent; finish with done"
+            told = turnctl.user_dictated(self.typed_text) or \
+                self.typed_text.strip().lower() == turnctl.PREAPPROVED["text"].strip().lower()
+            if not told and not turnctl.ask_yes_no(f"Send '{self.typed_text}' to {_chat_name(self._typed_el)}?"):
+                self.asked_user = True
+                return "user said no. Finish with done."
+            return ""
+        money, risky = _MONEY.search(name), _RISKY.search(name)
+        if not money and not risky:
+            return ""
+        if risky and not money and re.search(rf"\b{re.escape(risky.group(1))}\b", self.task, re.I):
+            return ""  # exactly what was asked for
+        if not turnctl.can_ask():
+            return f"refused: {name!r} needs the user's yes and they can't be asked right now. give_up and say so"
+        self.asked_user = True
+        if turnctl.ask_yes_no(f"Click {name}? That may not be undoable."):
+            return ""
+        return "user said no to that button. Finish with done or try another way."
+
     def _focused(self):
         try:
             import uiautomation as auto
@@ -356,6 +459,23 @@ class _Run:
             return {"type": f.ControlTypeName.replace("Control", ""), "raw": f.Name or ""} if f else None
         except Exception:
             return None
+
+
+def _settled(hwnd, timeout: float = 3.0) -> list[dict]:
+    """Wait until the clickable things stop changing (instead of a fixed pause), then return what's on screen."""
+    last, end = None, time.time() + timeout
+    while True:
+        time.sleep(0.25)
+        turnctl.checkpoint()
+        els = _observe(hwnd)
+        now = [e["name"] for e in els if e["type"] != "Text"]
+        if now == last or time.time() > end:
+            return els
+        last = now
+
+
+_LEAK = re.compile(r"(?:</?think>|['\"]\s*,\s*['\"]?(?:target|action|note)['\"]?\s*:).*$", re.S)  # model text that once leaked into a chat
+_FIND_TASK = re.compile(r"\b(?:find|look\s+for|search\s+for)\b.{0,60}\b(?:message|chat|text|email|mail)\b", re.I)
 
 
 # ---------------------------------------------------------------- the model
@@ -368,6 +488,7 @@ Actions:
 - press: text = keys, e.g. "enter", "ctrl+k", "escape", "down"
 - scroll: text = "up" or "down"
 - wait: the app is still loading
+- read_top: target = a search result; opens it and reads it to you. When asked to find a message, use this before done
 - open_app: text = app name (only if the needed app isn't open)
 - done: text = one short sentence for the user saying what you did
 - give_up: text = why
@@ -598,6 +719,11 @@ def _live(task: str, run: "_Run") -> str:
         print(f"[agent] step {step}: {d}")
         island.set_state("thinking", (d["note"] or d["action"])[:80])
         a = d["action"]
+        d["text"] = _LEAK.sub("", d["text"] or "").strip() if a == "type" else d["text"]
+        if a == "done" and _FIND_TASK.search(task) and not getattr(run, "read", "") and not getattr(run, "pushed_read", False):
+            run.pushed_read = True
+            run.history.append(f"{step}. done -> REFUSED: open the best result with read_top first, then say what it says.")
+            continue
         if a == "done" and not run.sent and not getattr(run, "pushed_back", False) and _SEND_TASK.search(task):
             # "already sent according to the history" - a past record can be wrong (an earlier try that failed)
             run.pushed_back = True
@@ -650,7 +776,8 @@ def _live(task: str, run: "_Run") -> str:
                 _lesson(exe, f"{a} {key[1]!r} changed nothing", True)
         if run.asked_user and "said no" in res:
             return "Okay, I didn't send it."
-        time.sleep(0.8)
+        time.sleep(0.3)
+        _settled(run.hwnd, 2.0)
     return "I ran out of steps before finishing."
 
 

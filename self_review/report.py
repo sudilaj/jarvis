@@ -180,6 +180,10 @@ def after_first_interaction() -> str:
     """The report if you haven't heard it yet, else ''. Only answers once per audit."""
     if not unreported():
         return ""
+    a = store.last_audit() or {}
+    if a.get("status") == "ok" and not a.get("weaknesses") and not store.list_manifests("pending"):
+        mark_reported()  # nothing to tell: a minute of "I found nothing" after your command only gets in the way
+        return ""
     text = audit_report()
     mark_reported()
     return "One more thing. " + text

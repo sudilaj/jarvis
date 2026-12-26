@@ -100,7 +100,7 @@ def save_memory(fact: str) -> str:
 
 
 def create_note(title: str, content: str) -> str:
-    """Creates (or overwrites) a markdown note in the Notes folder.
+    """Creates a new markdown note in the Notes folder. Never overwrites: a title that exists gets a number.
 
     Args:
         title: Short title for the note; used as the file name.
@@ -108,8 +108,11 @@ def create_note(title: str, content: str) -> str:
     """
     config.NOTES_DIR.mkdir(parents=True, exist_ok=True)
     safe = "".join(c for c in (title or "") if c.isalnum() or c in " -_").strip() or "note"
-    path = config.NOTES_DIR / f"{safe}.md"
     with _file_lock:
+        path, n = config.NOTES_DIR / f"{safe}.md", 2
+        while path.exists():
+            path = config.NOTES_DIR / f"{safe} ({n}).md"
+            n += 1
         path.write_text(f"# {title.strip()}\n\n{(content or '').strip()}\n", encoding="utf-8")
     return f"Saved note '{path.name}'"
 

@@ -22,7 +22,9 @@ class Cancelled(BaseException):
 def begin(source: str, stream=None, asker=None) -> None:
     """asker: for remote turns (Telegram), a function that asks yes/no in the chat instead of by voice."""
     CANCEL.clear()
-    _state.update(busy=True, stream=stream, source=source, asker=asker)
+    import bargein
+    bargein.take()  # nothing left over from the last turn
+    _state.update(asking=False, asked=False, busy=True, stream=stream, source=source, asker=asker)
 
 
 def end() -> None:
@@ -33,9 +35,36 @@ def busy() -> bool:
     return _state["busy"]
 
 
+def source() -> str:
+    """Who the running turn belongs to ("wake", "typed", "telegram", "chat" ...), "" when there is none."""
+    return _state["source"] if _state["busy"] else ""
+
+
+def remote() -> bool:
+    """The turn came from the phone or from something that runs by itself: nobody is at the keyboard."""
+    return _state["asker"] is not None
+
+
+OWN_BACK = {"t": 0.0}  # when he last pressed Backspace himself: only yours stops the live replies
+
+
 def checkpoint() -> None:
     if CANCEL.is_set():
         raise Cancelled()
+
+
+_own_esc = {"until": 0.0}
+
+
+class own_esc:
+    """with turnctl.own_esc(): press Esc in another program. His own Esc must not count as you cancelling
+    (24 Dec 2026: he cleared WhatsApp's search with it and cancelled the message he was sending)."""
+
+    def __enter__(self):
+        _own_esc["until"] = time.time() + 5
+
+    def __exit__(self, *exc):
+        _own_esc["until"] = time.time() + 0.15  # the watcher looks every 25 ms
 
 
 def _esc_watcher() -> None:
@@ -45,6 +74,9 @@ def _esc_watcher() -> None:
     while True:
         time.sleep(0.025)
         if not _state["busy"]:
+            get(VK_ESCAPE)
+            continue
+        if time.time() < _own_esc["until"]:
             get(VK_ESCAPE)
             continue
         if get(VK_ESCAPE) & 0x8000 and not CANCEL.is_set():
@@ -79,6 +111,16 @@ def parse_yes_no(text: str):
         if _NO.match(lead):
             return False
         if _YES.match(lead):
+            # "Okay, don't send it" starts with a yes-word but is a no; "Yes. No, wait" is unclear: ask again
+            rest = t[_YES.search(t).end():]
+            if re.fullmatch(r"[\s,.!-]*(?:no|nope|nah)(?:\s+(?:thanks|thank you|way))?[\s.!]*", rest):  # "ok no", "yeah nah"
+                return False if words[0] in ("ok", "okay", "yeah", "yep", "sure") else None
+            if re.search(r"\b(?:don'?t|do not|never ?mind|cancel|stop|forget it|leave it)\b", rest):
+                return False
+            if re.search(r"\b(?:no|nope|nah|wait|hold on|not yet)\b(?!\s*\?*\s*$)", rest) or \
+                    re.search(r"[.!?,]\s*(?:no|nope|nah|wait|hold on|not yet)\s*[.!]*$", rest) or \
+                    re.match(r"\s*(?:it|that|this)?\s*[?]\s*(?:no|nope|nah)\b", rest):
+                return None
             return True
     no, yes = bool(_NO.search(t)), bool(_YES.search(t))
     if no and not yes:
@@ -86,6 +128,11 @@ def parse_yes_no(text: str):
     if yes and not no:
         return True
     return None
+
+
+def can_ask() -> bool:
+    """True when a question can really reach the user (voice or Telegram); typed and background turns can't ask."""
+    return _state["asker"] is not None or _state["stream"] is not None
 
 
 def ask_yes_no(question: str, tries: int = 2) -> bool:
@@ -97,15 +144,22 @@ def ask_yes_no(question: str, tries: int = 2) -> bool:
     stream = _state["stream"]
     if stream is None:
         return True
+    _state["asked"] = True
     import audio
+    import bargein
     import island
     for attempt in range(tries):
         checkpoint()
-        audio.speak(question if attempt == 0 else "Sorry, was that a yes or a no?", CANCEL)
+        bargein.take()
+        _state["asking"] = True  # a question is always said in full
+        try:
+            audio.speak(question if attempt == 0 else "Sorry, was that a yes or a no?", CANCEL)
+        finally:
+            _state["asking"] = False
         checkpoint()
         wav = audio.record_command(stream, initial_wait=getattr(config, "YES_NO_SECONDS", 8.0))
         checkpoint()
-        heard = audio.transcribe(wav) if wav else ""
+        heard = audio.transcribe(wav, answering=True) if wav else ""
         LAST_ANSWER["text"] = heard
         print(f"[confirm] {question!r} -> heard {heard!r}")
         answer = parse_yes_no(heard)
@@ -141,7 +195,7 @@ def sent_messages(limit: int = 6) -> list[dict]:
 
 
 def last_sent_to(name: str):
-    """The last message sent to someone (matched loosely: 'Friend1' finds Friend1 / friend1_username)."""
+    """The last message sent to someone (matched loosely: 'friend1' finds Friend1 / friend1_username)."""
     import difflib
     n = _plain(name)
     best, score = None, 0.0
@@ -272,11 +326,48 @@ def take_draft() -> dict:
     return d
 
 
-def listen_for_followup(seconds: float):
+def listen_for_followup(seconds: float, pause: float | None = None):
     """Record a follow-up answer without the wake word. Returns the text or ''."""
     stream = _state["stream"]
     if stream is None:
         return ""
     import audio
-    wav = audio.record_command(stream, initial_wait=seconds)
-    return audio.transcribe(wav) if wav else ""
+    wav = audio.record_command(stream, initial_wait=seconds, trailing=pause)
+    if not wav:
+        return ""
+    return audio.finish_sentence(stream, wav, audio.transcribe(wav, answering=True))
+
+
+def ask_text(question: str, seconds: float = 8.0, pause: float | None = None) -> str:
+    """Ask for a missing detail ("Who to?") and return the answer, or '' (typed turns can't be asked)."""
+    if _state["stream"] is None:
+        return ""
+    _state["asked"] = True
+    import audio
+    import bargein
+    bargein.take()
+    _state["asking"] = True
+    try:
+        audio.speak(question, CANCEL)
+    finally:
+        _state["asking"] = False
+    checkpoint()
+    heard = listen_for_followup(seconds, pause)
+    checkpoint()
+    print(f"[ask] {question!r} -> heard {heard!r}")
+    return heard
+
+
+_address = {"n": 0}
+
+
+def address(text: str) -> str:
+    """Fixed replies all end in ", Sir". Keep it in about one of ADDRESS_EVERY, never in questions."""
+    every = int(getattr(config, "ADDRESS_EVERY", 3) or 1)
+    c = re.escape(config.USER_CALLSIGN)
+    if every <= 1 or not re.search(rf",\s*{c}\s*[.!?]", text or ""):
+        return text
+    _address["n"] += 1
+    if _address["n"] % every == 1 and not text.rstrip().endswith("?"):
+        return text
+    return re.sub(rf",\s*{c}(?=\s*[.!?:])", "", text)

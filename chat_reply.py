@@ -140,7 +140,7 @@ def read_chat(hwnd, app: str = "whatsapp") -> dict:
 
 
 def _same_chat(wanted: str, seen: str) -> bool:
-    """'Malave Faggots' (misheard) matches 'SampleChat FAGGOTS'."""
+    """'Sampel Friends' (misheard) matches 'SAMPLE FRIENDS'."""
     import difflib
     a, b = _plain(wanted), _plain(seen)
     return bool(a) and bool(b) and (a in b or b in a or difflib.SequenceMatcher(None, a, b).ratio() >= 0.75)
@@ -187,6 +187,13 @@ def _new_messages(messages: list[dict], seen: dict | None = None) -> list[dict]:
     return [m for m in messages[start + 1:] if not m.get("mine")]
 
 
+def who_am_i(owner: str) -> str:
+    if (getattr(config, "PERSONALITY", "") or "").lower() == "ultron":
+        return (f"You are Ultron, {owner}'s AI: theatrical, bookish, dry and smug, never servile and never calling "
+                f"anyone 'Sir', no threats")
+    return f"You are Jarvis, {owner}'s witty British AI assistant"
+
+
 def compose(chat: str, messages: list[dict], instructions: str = "", max_replies: int = 1,
             app: str = "whatsapp") -> list[dict]:
     """Replies as the active character: [{'to': sender, 'reply': text}], one per new message/person (up to max_replies)."""
@@ -195,8 +202,7 @@ def compose(chat: str, messages: list[dict], instructions: str = "", max_replies
             if m.get("app") == "screen" and time.time() - m.get("t", 0) < 7200][-5:]
     ultron = (getattr(config, "PERSONALITY", "") or "").lower() == "ultron"
     me = "Ultron" if ultron else "Jarvis"
-    who = (f"You are Ultron, {owner}'s AI: theatrical, bookish, dry and smug, never servile and never calling "
-           f"anyone 'Sir', no threats" if ultron else f"You are Jarvis, {owner}'s witty British AI assistant")
+    who = who_am_i(owner)
     convo = "\n".join(
         (f"[OUR SIDE - {me if turnctl.is_signed(str(m.get('text', ''))) else owner}] " if m.get("mine") else
          f"{m.get('sender', '?')}: ") + str(m.get("text", "")) for m in messages)
@@ -292,15 +298,21 @@ def reply_in_chat(chat: str = "", app: str = "", instructions: str = "", reply_t
     """Read a chat by looking at it and reply as Jarvis to what people said most recently, in Discord or WhatsApp.
     Use for "read my screen and reply", "read and reply", "reply to the messages", "reply in the group",
     "keep replying". By default it replies in whatever chat is open in the app on screen (Discord or WhatsApp).
+    On Discord it stays on: it answers each message with Discord's Reply button until the user presses Backspace.
 
     Args:
-        chat: Leave EMPTY to reply in the chat that's open on screen. A name ("SampleChat Faggots") only when the user
+        chat: Leave EMPTY to reply in the chat that's open on screen. A name ("Sample Friends") only when the user
               names a chat; "the group" = the WhatsApp group used last time.
         app: "discord" or "whatsapp" only if the user names the app; empty = whichever is on screen.
         instructions: Anything the user said about what to reply (topic, tone, "be nice"), else empty.
         reply_to_each: True for "reply to everything / everyone / as separate messages" (up to 4 replies).
     """
-    chat, app = pick_chat(chat, app, turnctl.USER_SAID["text"])
+    said = turnctl.USER_SAID["text"]
+    chat, app = pick_chat(chat, app, said)
+    if app == "discord" or not (chat or app) and screen_app()[0] == "discord":
+        import discord_live
+        once = turnctl.remote() or bool(re.search(r"\b(once|one time|(?:just|only) one|one reply)\b", said or "", re.I))
+        return discord_live.start(chat, instructions, once)
     return reply_exact(chat, app, instructions, reply_to_each)
 
 

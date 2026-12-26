@@ -35,7 +35,8 @@ APP_SPECS: dict[str, tuple[set[str], str, list[str]]] = {
     "chrome": ({"chrome.exe"}, "", []),  # launched via launch_chrome (profile aware)
     "edge": ({"msedge.exe"}, "", ["msedge"]),
     "spotify": ({"spotify.exe"}, "", [os.path.expandvars(r"%APPDATA%\Spotify\Spotify.exe"), "spotify:"]),
-    "discord": ({"discord.exe"}, "", [os.path.expandvars(r"%LOCALAPPDATA%\Discord\Update.exe") + "|--processStart Discord.exe", "discord://"]),
+    "discord": ({"discord.exe"}, "", [os.path.expandvars(r"%LOCALAPPDATA%\Discord\Discord.exe"),  # picks the current version; Update.exe starts the old one
+                                    os.path.expandvars(r"%LOCALAPPDATA%\Discord\Update.exe") + "|--processStart Discord.exe", "discord://"]),
     "vscode": ({"code.exe"}, "", [os.path.expandvars(r"%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe"),
                                   os.path.expandvars(r"%ProgramFiles%\Microsoft VS Code\Code.exe")]),
     "visualstudio": ({"devenv.exe"}, "", []),  # launched via its Start-menu entry ("Visual Studio 20xx")
@@ -278,11 +279,12 @@ def _process_table() -> list[dict]:
         return []
 
 
-def close_app(app_name: str) -> str:
+def close_app(app_name: str, force: bool = False) -> str:
     """Closes a running desktop app by name, description or window title. Websites/tabs are closed with close_tab instead.
 
     Args:
         app_name: e.g. 'spotify', 'visual studio', 'obs', 'premiere pro'. Website names like 'youtube' close just that tab.
+        force: True only when the user says "force close", "kill it" or "end the task" for an app that won't close.
     """
     query = (app_name or "").strip().lower().removesuffix(".exe")
     if not query:
@@ -329,11 +331,32 @@ def close_app(app_name: str) -> str:
     if target.lower() in PROTECTED_PROCESSES:
         return f"Refused: {target} is a protected system process."
 
-    res = subprocess.run(["taskkill", "/F", "/T", "/IM", target], capture_output=True, text=True,
+    return _close_politely(target, app_name, force)
+
+
+def _close_politely(exe: str, app_name: str, force: bool = False) -> str:
+    """Ask every window of the app to close, like pressing its X, so it can still offer to save your work."""
+    import turnctl
+    mine = lambda: [w for w in winutils.list_top_windows() if w["exe"] == exe.lower()]
+    wins = mine()
+    if wins and not force:
+        for w in wins:
+            winutils.close_window(w["hwnd"])
+        end = time.time() + 5
+        while time.time() < end:
+            turnctl.checkpoint()
+            time.sleep(0.25)
+            if not mine():
+                return f"Closed {app_name}."
+        return (f"I asked {app_name} to close, but it's still open. It may be asking whether to save something, "
+                "so have a look at it.")
+    # No window (only in the tray), or you asked to force it: ending it can lose work, so ask first
+    if not turnctl.ask_yes_no(f"{app_name} {'may lose unsaved work' if wins else 'is only running in the background'}. "
+                              "Force it to stop?"):
+        return f"Okay, I left {app_name} running."
+    res = subprocess.run(["taskkill", "/F", "/T", "/IM", exe], capture_output=True, text=True,
                          creationflags=_NO_WINDOW, check=False)
-    if res.returncode == 0:
-        return f"Closed {app_name}."
-    return f"{app_name} wasn't running or couldn't be closed."
+    return f"Closed {app_name}." if res.returncode == 0 else f"{app_name} wasn't running or couldn't be closed."
 
 
 def list_running_apps() -> str:
@@ -600,8 +623,26 @@ def _discord_message_box(hwnd):
     return None
 
 
+def _box_holds(box, text: str, want: bool, seconds: float):
+    """Wait until the message box holds the text (or no longer does): True or False, None if the box can't be read."""
+    import re
+    word = max(re.findall(r"\w+", text), key=len, default="").lower()  # Discord draws emojis its own way: look for one word
+    until = time.time() + seconds
+    while True:
+        try:
+            now = (box.GetValuePattern().Value or "").replace("\ufeff", "").strip().lower()
+        except Exception:
+            return None
+        if (word in now if word else bool(now)) == want:
+            return True
+        if time.time() > until:
+            return False
+        time.sleep(0.1)
+
+
 def _find_discord_main_window():
-    """Discord's real UI window, even when it's hidden in the tray. Skips the overlay and helper windows."""
+    """Discord's real UI window, even when it's hidden in the tray. Skips the overlay and helper windows by title and
+    size, never by window class: Discord's rewritten app (Dec 2026) changed the class, and he thought it was closed."""
     import ctypes
     from ctypes import wintypes
     u = _user32()
@@ -610,7 +651,7 @@ def _find_discord_main_window():
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def cb(hwnd, _):
         title = winutils.window_title(hwnd) or ""
-        if (title == "Discord" or title.endswith(" - Discord")) and winutils.window_class(hwnd) == "Chrome_WidgetWin_1":
+        if title == "Discord" or title.endswith(" - Discord"):
             pid = wintypes.DWORD()
             u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
             w, h = _size(hwnd)
@@ -625,8 +666,11 @@ def _find_discord_main_window():
 
 def _wake_discord() -> None:
     """Ask Discord to show its main window (works when it's closed to the tray), or start it."""
+    launcher = os.path.expandvars(r"%LOCALAPPDATA%\Discord\Discord.exe")  # what the Start menu uses: always the current version
     updater = os.path.expandvars(r"%LOCALAPPDATA%\Discord\Update.exe")
-    if os.path.exists(updater):
+    if os.path.exists(launcher):
+        subprocess.Popen([launcher], creationflags=_NO_WINDOW)
+    elif os.path.exists(updater):
         subprocess.Popen([updater, "--processStart", "Discord.exe"], creationflags=_NO_WINDOW)
     else:
         os.startfile("discord://-/channels/@me")
@@ -659,6 +703,7 @@ def send_discord_message(recipient: str, message: str) -> str:
     import re
     import uiautomation as auto
     import discord_store
+    import turnctl
 
     message = (message or "").replace("\\n", "\n").strip()  # the model sometimes writes a literal "\n"
     if not message:
@@ -675,7 +720,10 @@ def send_discord_message(recipient: str, message: str) -> str:
     was_running = _find_discord_main_window() is not None
     win = _discord_window()
     if not win:
-        return "Discord didn't open, so I couldn't send the message."
+        seen = [w["title"] for w in winutils.list_top_windows() if w["exe"] == "discord.exe"]
+        print(f"[discord] no main window; Discord's windows: {seen}")
+        return ("Discord is running, but I couldn't find its main window, so nothing was sent." if seen
+                else "Discord didn't open, so I couldn't send the message.")
     if not was_running:
         time.sleep(2.5)  # cold start: let the client finish loading
     hwnd = win["hwnd"]
@@ -728,7 +776,8 @@ def send_discord_message(recipient: str, message: str) -> str:
         if not in_discord():
             return f"Discord lost focus, {config.USER_CALLSIGN}, so the message was not sent."
         if not title:
-            auto.SendKeys("{Esc}", waitTime=0.1)
+            with turnctl.own_esc():
+                auto.SendKeys("{Esc}", waitTime=0.1)
             return (f"I couldn't open a DM with '{target}', so nothing was sent. "
                     "Check their exact username on the dashboard's Discord page.")
         opened = norm(title.removesuffix(" - Discord"))
@@ -746,9 +795,13 @@ def send_discord_message(recipient: str, message: str) -> str:
             return f"Discord lost focus, {config.USER_CALLSIGN}, so the message was not sent."
         auto.SetClipboardText(message)
         auto.SendKeys("{Ctrl}v", waitTime=0.15)
+        if _box_holds(box, message, True, 1.5) is False:
+            return f"The text didn't reach Discord's message box, {config.USER_CALLSIGN}, so nothing was sent."
         if not in_discord():
             return f"Discord lost focus before sending, {config.USER_CALLSIGN}; the message is typed in but not sent."
         auto.SendKeys("{Enter}", waitTime=0.1)
+        if _box_holds(box, message, False, 2.5) is False:
+            return f"The message is still in Discord's box, {config.USER_CALLSIGN}, so it was not sent."
     finally:
         if old_clip:
             try:
